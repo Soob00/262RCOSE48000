@@ -1,0 +1,70 @@
+/* 디자인은 7번 작업. 지금은 배치만 잡는다. */
+:root {
+  font-family: system-ui, 'Malgun Gothic', sans-serif;
+  color: #1f2328;
+  background: #f6f8fa;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+
+.app { display: flex; flex-direction: column; height: 100vh; }
+.bar { display: flex; align-items: center; gap: 12px; padding: 10px 16px; background: #fff; border-bottom: 1px solid #d0d7de; }
+.bar h1 { margin: 0; font-size: 18px; }
+.button { padding: 6px 12px; border: 1px solid #d0d7de; border-radius: 6px; background: #fff; font-size: 14px; cursor: pointer; }
+.error { margin: 0; padding: 8px 16px; background: #ffebe9; color: #82071e; }
+
+.dropzone {
+  flex: 1; margin: 24px; display: grid; place-content: center; gap: 4px; text-align: center;
+  border: 2px dashed #8c959f; border-radius: 12px; color: #57606a;
+}
+.dropzone p { margin: 0; }
+
+.workspace { flex: 1; display: flex; min-height: 0; }
+
+.viewer { flex: 1; overflow: auto; padding: 24px 16px 16px; }
+.stage { position: relative; width: fit-content; max-width: 100%; cursor: crosshair; user-select: none; touch-action: none; }
+.stage img { display: block; max-width: 100%; }
+.box {
+  position: absolute; cursor: move;
+  border: 2px solid var(--color);
+  background: color-mix(in srgb, var(--color) 15%, transparent);
+}
+.box.off { border-style: dashed; background: none; }
+.box.selected { outline: 2px solid #0969da; outline-offset: 2px; z-index: 1; }
+.box.draft { border: 2px dashed #16a34a; background: rgb(22 163 74 / 0.12); pointer-events: none; }
+/* 크기 조절 손잡이: 마우스를 올린 박스와 선택된 박스에만 보인다 (클릭 = 켜고 끄기라서 선택 없이 바로 잡을 수 있게) */
+.handle { position: absolute; display: none; width: 10px; height: 10px; background: #fff; border: 2px solid #0969da; }
+.box:hover .handle, .box.selected .handle { display: block; }
+.handle.nw { left: -6px; top: -6px; cursor: nwse-resize; }
+.handle.ne { right: -6px; top: -6px; cursor: nesw-resize; }
+.handle.sw { left: -6px; bottom: -6px; cursor: nesw-resize; }
+.handle.se { right: -6px; bottom: -6px; cursor: nwse-resize; }
+.tag {
+  position: absolute; left: -2px; bottom: 100%; padding: 0 4px; border-radius: 3px 3px 0 0;
+  background: var(--color); color: #fff; font-size: 11px; line-height: 16px; white-space: nowrap; pointer-events: none;
+}
+.box.off .tag { opacity: 0.6; }
+.busy { position: absolute; inset: 0; display: grid; place-content: center; background: rgb(255 255 255 / 0.6); font-weight: 600; }
+
+.list { width: 340px; overflow: auto; background: #fff; border-left: 1px solid #d0d7de; }
+.list-head { padding: 12px; border-bottom: 1px solid #d0d7de; }
+.list h2 { margin: 0 0 8px; font-size: 14px; }
+.bulk { display: flex; gap: 6px; }
+.bulk .button { padding: 4px 8px; font-size: 12px; }
+.button:disabled { opacity: 0.5; cursor: default; }
+.keys { margin: 0; padding: 12px; color: #57606a; font-size: 11px; line-height: 1.6; }
+.list ul { margin: 0; padding: 0; list-style: none; }
+.list li { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid #eaeef2; font-size: 13px; cursor: pointer; }
+.list li.selected { background: #ddf4ff; }
+.list li.off { opacity: 0.5; }
+.dot { flex: none; width: 10px; height: 10px; border-radius: 50%; }
+.type { flex: 1; }
+.conf { color: #57606a; font-variant-numeric: tabular-nums; }
+.badge { padding: 0 6px; border-radius: 10px; background: #eaeef2; font-size: 11px; }
+.remove { border: 0; background: none; color: #57606a; font-size: 16px; cursor: pointer; }
+.empty { padding: 16px; color: #57606a; }
+
+@media (max-width: 800px) {
+  .workspace { flex-direction: column; }
+  .list { width: auto; border-left: 0; border-top: 1px solid #d0d7de; }
+}

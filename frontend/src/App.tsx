@@ -1,0 +1,162 @@
+import { useEffect, useRef, useState } from 'react'
+import { detect } from './api.ts'
+import BoxList from './BoxList.tsx'
+import { type Box, fromResponse, manualBox, moveBy, type Rect, setAll, toggleSpan } from './boxes.ts'
+import Viewer from './Viewer.tsx'
+
+const ACCEPTED = ['image/png', 'image/jpeg', 'image/webp']
+const MAX_BYTES = 15 * 1024 * 1024 // 백엔드 상한과 같게. GET /meta가 생기면 limits.max_upload_bytes로 바꾼다
+const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }
+
+export default function App() {
+  // 이미지는 메모리(object URL)에만 둔다 — 서버·로컬 저장소에 남기지 않는다
+  const [image, setImage] = useState<{ file: File; url: string } | null>(null)
+  const [size, setSize] = useState<[number, number] | null>(null) // 원본 픽셀 크기 (이미지가 뜬 뒤에 정해진다)
+  const [boxes, setBoxes] = useState<Box[]>([])
+  const [selected, setSelected] = useState<string | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const pending = useRef<AbortController | null>(null)
+  const nextManual = useRef(0)
+
+  async function open(file: File) {
+    if (!ACCEPTED.includes(file.type)) return setError('PNG, JPEG, WebP 이미지만 넣을 수 있습니다.')
+    if (file.size > MAX_BYTES) return setError('이미지가 너무 큽니다 (최대 15MB).')
+    pending.current?.abort() // 앞 요청의 응답이 늦게 와서 새 이미지 위에 그려지는 것을 막는다
+    const ctrl = (pending.current = new AbortController())
+    setImage({ file, url: URL.createObjectURL(file) })
+    setSize(null)
+    setBoxes([])
+    setSelected(null)
+    setError(null)
+    setLoading(true)
+    try {
+      const res = await detect(file, ctrl.signal)
+      if (!ctrl.signal.aborted) setBoxes(fromResponse(res.boxes))
+    } catch (e) {
+      if (!ctrl.signal.aborted) setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      if (pending.current === ctrl) setLoading(false)
+    }
+  }
+
+  // 이미지를 바꾸면 이전 object URL을 해제한다
+  useEffect(() => () => { if (image) URL.revokeObjectURL(image.url) }, [image])
+
+  // 붙여넣기(Ctrl+V)와 드래그 앤 드롭은 화면 어디서나 받는다
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const file = e.clipboardData?.files[0]
+      if (file) open(file)
+    }
+    const onDragOver = (e: DragEvent) => e.preventDefault()
+    const onDrop = (e: DragEvent) => {
+      e.preventDefault()
+      const file = e.dataTransfer?.files[0]
+      if (file) open(file)
+    }
+    window.addEventListener('paste', onPaste)
+    window.addEventListener('dragover', onDragOver)
+    window.addEventListener('drop', onDrop)
+    return () => {
+      window.removeEventListener('paste', onPaste)
+      window.removeEventListener('dragover', onDragOver)
+      window.removeEventListener('drop', onDrop)
+    }
+  })
+
+  const toggle = (id: string) => setBoxes((bs) => toggleSpan(bs, id))
+  const remove = (id: string) => {
+    setBoxes((bs) => bs.filter((b) => b.id !== id))
+    if (selected === id) setSelected(null)
+  }
+  const reshape = (id: string, box: Rect) => setBoxes((bs) => bs.map((b) => (b.id === id ? { ...b, box } : b)))
+  const add = (box: Rect) => {
+    const id = `m${nextManual.current++}`
+    setBoxes((bs) => [...bs, manualBox(id, box)])
+    setSelected(id)
+  }
+
+  // 키보드: Delete 삭제, Esc 선택 해제, 방향키 1px 이동(Shift 10px), Space 켜고 끄기
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement
+      if (t.matches('input:not([type=checkbox]), textarea, select, [contenteditable]')) return // 글자 입력 중
+      if (e.key === 'Escape') return setSelected(null)
+      const box = boxes.find((b) => b.id === selected)
+      if (!box) return
+      if (e.key === 'Delete') {
+        remove(box.id)
+      } else if (e.key === ' ') {
+        if (t.matches('button, input')) return // 포커스된 버튼·체크박스는 브라우저가 Space로 누른다
+        toggle(box.id)
+      } else if (e.key in ARROWS && size) {
+        const [dx, dy] = ARROWS[e.key].map((v) => (e.shiftKey ? v * 10 : v))
+        reshape(box.id, moveBy(box.box, dx, dy, size))
+      } else {
+        return
+      }
+      e.preventDefault() // Space·방향키로 화면이 스크롤되지 않게
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  })
+
+  return (
+    <div className="app">
+      <header className="bar">
+        <h1>픽셀클린</h1>
+        <label className="button">
+          이미지 선택
+          <input
+            type="file"
+            accept={ACCEPTED.join(',')}
+            hidden
+            onChange={(e) => {
+              const file = e.target.files?.[0]
+              if (file) open(file)
+              e.target.value = '' // 같은 파일을 다시 골라도 change가 나게
+            }}
+          />
+        </label>
+      </header>
+      {error && <p className="error" role="alert">{error}</p>}
+      {image ? (
+        <main className="workspace">
+          <Viewer
+            key={image.url}
+            url={image.url}
+            size={size}
+            boxes={boxes}
+            selected={selected}
+            loading={loading}
+            onLoad={setSize}
+            onBoxClick={(id) => {
+              toggle(id)
+              setSelected(id)
+            }}
+            onSelect={setSelected}
+            onChange={reshape}
+            onAdd={add}
+          />
+          <BoxList
+            boxes={boxes}
+            selected={selected}
+            loading={loading}
+            onSelect={setSelected}
+            onToggle={toggle}
+            onDelete={remove}
+            onSetAll={(to) => setBoxes((bs) => setAll(bs, to))}
+          />
+        </main>
+      ) : (
+        <div className="dropzone">
+          <p>
+            스크린샷을 <b>붙여넣거나(Ctrl+V)</b> 여기로 <b>끌어다 놓거나</b> <b>이미지 선택</b>을 누르세요.
+          </p>
+          <small>PNG · JPEG · WebP, 15MB 이하</small>
+        </div>
+      )}
+    </div>
+  )
+}
