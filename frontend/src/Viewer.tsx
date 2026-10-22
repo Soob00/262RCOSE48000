@@ -8,6 +8,7 @@ interface Props {
   boxes: Box[]
   selected: string | null
   loading: boolean
+  labeling: boolean // 라벨링 모드에서는 가림 여부를 보여 주지 않는다 (모든 박스가 정답 후보)
   onLoad: (size: [number, number]) => void
   onBoxClick: (id: string) => void
   onSelect: (id: string | null) => void
@@ -29,7 +30,7 @@ const usable = (r: Rect) => r[2] >= 2 && r[3] >= 2
 const pct = (v: number, total: number) => `${(v / total) * 100}%`
 const place = ([x, y, w, h]: Rect, [W, H]: [number, number]) => ({ left: pct(x, W), top: pct(y, H), width: pct(w, W), height: pct(h, H) })
 
-export default function Viewer({ url, size, boxes, selected, loading, onLoad, onBoxClick, onSelect, onChange, onAdd }: Props) {
+export default function Viewer({ url, size, boxes, selected, loading, labeling, onLoad, onBoxClick, onSelect, onChange, onAdd }: Props) {
   const stage = useRef<HTMLDivElement>(null)
   const gesture = useRef<Gesture | null>(null)
   const [draft, setDraft] = useState<Rect | null>(null)
@@ -127,9 +128,9 @@ export default function Viewer({ url, size, boxes, selected, loading, onLoad, on
               <div
                 key={b.id}
                 data-id={b.id}
-                className={`box${b.masked ? '' : ' off'}${b.id === selected ? ' selected' : ''}`}
+                className={`box${b.masked || labeling ? '' : ' off'}${b.id === selected ? ' selected' : ''}`}
                 style={{ ...place(b.box, size), '--color': info.color } as CSSProperties}
-                title={b.masked ? '클릭: 가리지 않기 · 드래그: 이동' : '클릭: 가리기 · 드래그: 이동'}
+                title={labeling ? '클릭: 선택 · 드래그: 이동' : b.masked ? '클릭: 가리지 않기 · 드래그: 이동' : '클릭: 가리기 · 드래그: 이동'}
               >
                 <span className="tag">
                   {info.label}

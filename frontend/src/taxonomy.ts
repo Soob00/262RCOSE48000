@@ -28,3 +28,11 @@ const TYPES: Record<string, TypeInfo> = {
 
 // 백엔드가 새 타입을 먼저 추가해도 화면이 깨지지 않게 영문 id 그대로 보여 준다
 export const typeInfo = (type: string): TypeInfo => TYPES[type] ?? { label: type, group: 'aux', color: '#9ca3af' }
+
+// 라벨링 모드의 타입 드롭다운: 그룹별 택소노미 타입 ('manual'은 정답 타입이 아니라서 뺀다)
+export const LABEL_GROUPS: { label: string; types: { id: string; label: string }[] }[] = (
+  [['secret', '시크릿'], ['pii', '개인정보'], ['aux', '보조 (가리지 않음)']] as const
+).map(([group, label]) => ({
+  label,
+  types: Object.entries(TYPES).filter(([, t]) => t.group === group).map(([id, t]) => ({ id, label: t.label })),
+}))

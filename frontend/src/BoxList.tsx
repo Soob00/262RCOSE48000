@@ -1,7 +1,7 @@
-import { useEffect } from 'react'
+import { type ReactNode, useEffect } from 'react'
 import type { LatencyMs } from './api.ts'
 import { type Box, byPosition } from './boxes.ts'
-import { typeInfo } from './taxonomy.ts'
+import { LABEL_GROUPS, typeInfo } from './taxonomy.ts'
 
 const SOURCE_LABEL = { rule: '규칙', model: '모델', both: '규칙+모델', manual: '수동' }
 const TARGET_MS = 2000 // KPI: E2E 2초 이내
@@ -10,16 +10,22 @@ const ms = (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(2)}초` : `${Math.r
 interface Props {
   boxes: Box[]
   selected: string | null
+  picked: string[] // 라벨링 모드에서 Ctrl·Shift+클릭으로 함께 고른 줄
   loading: boolean
+  labeling: boolean
   latency: (LatencyMs & { roundtrip: number }) | null
-  onSelect: (id: string) => void
+  panel: ReactNode // 라벨링 모드의 화면 정보·내보내기
+  onSelect: (id: string, multi: boolean) => void
   onToggle: (id: string) => void
   onDelete: (id: string) => void
   onSetAll: (to: 'on' | 'off' | 'default') => void
+  onType: (id: string, type: string) => void
+  onText: (id: string, text: string) => void
 }
 
-// 가려질 글자 자체는 절대 보여 주지 않는다 — 타입·신뢰도·출처만
-export default function BoxList({ boxes, selected, loading, latency, onSelect, onToggle, onDelete, onSetAll }: Props) {
+// 가려질 글자 자체는 보여 주지 않는다 — 타입·신뢰도·출처만. 라벨링 모드에서만 주석자가 직접 적은 가짜 값을 보여 준다
+export default function BoxList(props: Props) {
+  const { boxes, selected, picked, loading, labeling, latency, panel } = props
   const lines = new Map<string, number>()
   for (const b of boxes) lines.set(b.spanId, (lines.get(b.spanId) ?? 0) + 1)
   const rows = [...boxes].sort(byPosition)
@@ -30,11 +36,11 @@ export default function BoxList({ boxes, selected, loading, latency, onSelect, o
   }, [selected])
 
   return (
-    <aside className="list">
+    <aside className={`list${labeling ? ' labeling' : ''}`}>
       <div className="list-head">
         <div className="list-title">
           <h2>박스 {boxes.length}개</h2>
-          <span>가림 {boxes.filter((b) => b.masked).length}개</span>
+          {!labeling && <span>가림 {boxes.filter((b) => b.masked).length}개</span>}
         </div>
         {latency && (
           <p
@@ -46,17 +52,21 @@ export default function BoxList({ boxes, selected, loading, latency, onSelect, o
             {ms(latency.detect)})
           </p>
         )}
-        <div className="segmented" role="group" aria-label="한꺼번에 바꾸기">
-          <button className="button" disabled={!boxes.length} onClick={() => onSetAll('on')}>
-            전부 가리기
-          </button>
-          <button className="button" disabled={!boxes.length} onClick={() => onSetAll('off')}>
-            전부 해제
-          </button>
-          <button className="button" disabled={!boxes.length} onClick={() => onSetAll('default')}>
-            기본값으로
-          </button>
-        </div>
+        {labeling ? (
+          panel
+        ) : (
+          <div className="segmented" role="group" aria-label="한꺼번에 바꾸기">
+            <button className="button" disabled={!boxes.length} onClick={() => props.onSetAll('on')}>
+              전부 가리기
+            </button>
+            <button className="button" disabled={!boxes.length} onClick={() => props.onSetAll('off')}>
+              전부 해제
+            </button>
+            <button className="button" disabled={!boxes.length} onClick={() => props.onSetAll('default')}>
+              기본값으로
+            </button>
+          </div>
+        )}
       </div>
       {rows.length === 0 ? (
         <p className="empty">
@@ -67,18 +77,45 @@ export default function BoxList({ boxes, selected, loading, latency, onSelect, o
           {rows.map((b) => {
             const info = typeInfo(b.type)
             const n = lines.get(b.spanId) ?? 1
+            const cls = [!labeling && !b.masked && 'off', b.id === selected && 'selected', picked.includes(b.id) && 'picked']
             return (
               <li
                 key={b.id}
                 id={`row-${b.id}`}
-                className={`${b.masked ? '' : 'off'}${b.id === selected ? ' selected' : ''}`}
-                onClick={() => onSelect(b.id)}
+                className={cls.filter(Boolean).join(' ')}
+                onClick={(e) => props.onSelect(b.id, e.ctrlKey || e.metaKey || e.shiftKey)}
               >
-                <input type="checkbox" checked={b.masked} onChange={() => onToggle(b.id)} aria-label="내보낼 때 가리기" />
+                {!labeling && (
+                  <input type="checkbox" checked={b.masked} onChange={() => props.onToggle(b.id)} aria-label="내보낼 때 가리기" />
+                )}
                 <span className="dot" style={{ background: info.color }} />
-                <span className="type" title={b.type}>
-                  {info.label}
-                </span>
+                {labeling ? (
+                  <select
+                    className={`type-select${b.type === 'manual' ? ' missing' : ''}`}
+                    value={b.type}
+                    onChange={(e) => props.onType(b.id, e.target.value)}
+                    aria-label="타입"
+                  >
+                    {b.type === 'manual' && (
+                      <option value="manual" disabled>
+                        타입 선택
+                      </option>
+                    )}
+                    {LABEL_GROUPS.map((g) => (
+                      <optgroup key={g.label} label={g.label}>
+                        {g.types.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="type" title={b.type}>
+                    {info.label}
+                  </span>
+                )}
                 {b.confidence !== null && <span className="conf">{Math.round(b.confidence * 100)}%</span>}
                 <span className={`badge${b.source === 'manual' ? ' manual' : ''}`}>{SOURCE_LABEL[b.source]}</span>
                 {n > 1 && <span className="badge">{n}줄</span>}
@@ -87,23 +124,38 @@ export default function BoxList({ boxes, selected, loading, latency, onSelect, o
                   aria-label="삭제"
                   onClick={(e) => {
                     e.stopPropagation()
-                    onDelete(b.id)
+                    props.onDelete(b.id)
                   }}
                 >
                   ×
                 </button>
+                {labeling && (
+                  <input
+                    className={`label-text${!b.text.trim() && info.group !== 'aux' ? ' missing' : ''}`}
+                    value={b.text}
+                    placeholder="화면에 보이는 값 그대로"
+                    spellCheck={false}
+                    autoComplete="off"
+                    aria-label="값"
+                    onChange={(e) => props.onText(b.id, e.target.value)}
+                  />
+                )}
               </li>
             )
           })}
         </ul>
       )}
       <footer className="keys">
-        <p>클릭 켜고 끄기 · 빈 곳 드래그 추가 · 박스 드래그 이동 · 모서리 크기</p>
+        <p>
+          {labeling ? '클릭 선택 · Ctrl·Shift+클릭 여러 줄' : '클릭 켜고 끄기'} · 빈 곳 드래그 추가 · 박스 드래그 이동 · 모서리 크기
+        </p>
         <dl>
-          <div>
-            <dt><kbd>Space</kbd></dt>
-            <dd>켜고 끄기</dd>
-          </div>
+          {!labeling && (
+            <div>
+              <dt><kbd>Space</kbd></dt>
+              <dd>켜고 끄기</dd>
+            </div>
+          )}
           <div>
             <dt><kbd>Delete</kbd></dt>
             <dd>삭제</dd>

@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "test": "node --test src/boxes.test.ts"
+    "test": "node --test src/boxes.test.ts src/annotation.test.ts"
   },
   "dependencies": {
     "react": "^19.3.1",

@@ -1,8 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
+import { buildAnnotation, problems, type ScreenMeta } from './annotation.ts'
 import { detect, type LatencyMs, type Preset, PRESETS } from './api.ts'
 import BoxList from './BoxList.tsx'
-import { type Box, fromResponse, manualBox, moveBy, type Rect, replaceServerBoxes, setAll, toggleSpan } from './boxes.ts'
+import {
+  type Box, fromResponse, linkSpans, manualBox, moveBy, type Rect, replaceServerBoxes, setAll, toggleSpan, unlinkBox,
+} from './boxes.ts'
 import { download, MASK_COLORS, renderMasked } from './export.ts'
+import LabelPanel from './LabelPanel.tsx'
 import Viewer from './Viewer.tsx'
 
 const ACCEPTED = ['image/png', 'image/jpeg', 'image/webp']
@@ -22,16 +26,26 @@ export default function App() {
   const [notice, setNotice] = useState<string | null>(null)
   const [latency, setLatency] = useState<(LatencyMs & { roundtrip: number }) | null>(null)
   const [dragging, setDragging] = useState(false) // 파일을 창 위로 끌고 오는 중
+  // 라벨링 모드(평가셋 정답 만들기): 박스마다 타입·값을 적고 화면 정보를 붙여 JSON으로 내보낸다
+  const [labeling, setLabeling] = useState(false)
+  const [meta, setMeta] = useState<ScreenMeta>({ file: '', screenKind: '', conditions: [], annotator: '' })
+  const [picked, setPicked] = useState<string[]>([])
+  const dirty = useRef(false) // 마지막 라벨 내보내기 뒤에 손댄 게 있나 — 새 이미지·탭 닫기 전에 물어본다
   const fileInput = useRef<HTMLInputElement>(null)
   const pending = useRef<AbortController | null>(null)
   const nextManual = useRef(0)
+  const nextSpan = useRef(0)
 
   function open(file: File) {
     if (!ACCEPTED.includes(file.type)) return setError('PNG, JPEG, WebP 이미지만 넣을 수 있습니다.')
     if (file.size > MAX_BYTES) return setError('이미지가 너무 큽니다 (최대 15MB).')
+    if (labeling && dirty.current && !confirm('내보내지 않은 라벨이 있습니다. 버리고 새 이미지를 열까요?')) return
     setImage({ file, url: URL.createObjectURL(file) })
     setSize(null)
     setBoxes([]) // 새 이미지면 수동 추가 박스도 비운다
+    setPicked([])
+    setMeta((m) => ({ ...m, file: file.name, screenKind: '', conditions: [] })) // 작성자는 이미지가 바뀌어도 그대로
+    dirty.current = false
     run(file, preset)
   }
 
@@ -70,6 +84,7 @@ export default function App() {
   // 붙여넣기(Ctrl+V)와 드래그 앤 드롭은 화면 어디서나 받는다
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
+      if ((e.target as HTMLElement).matches?.('input, textarea')) return // 라벨 값 입력칸에 붙여넣는 중
       const file = e.clipboardData?.files[0]
       if (file) open(file)
     }
@@ -98,9 +113,29 @@ export default function App() {
     }
   })
 
-  const toggle = (id: string) => setBoxes((bs) => toggleSpan(bs, id))
+  // 라벨을 적다가 탭을 닫으면 물어본다
+  useEffect(() => {
+    if (!labeling) return
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (dirty.current) e.preventDefault()
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [labeling])
+
+  // 사용자가 박스를 고치는 모든 경로 — 서버 응답으로 바뀌는 것(run)과 구분해 dirty를 남긴다
+  const edit = (fn: (bs: Box[]) => Box[]) => {
+    dirty.current = true
+    setBoxes(fn)
+  }
+  const select = (id: string | null) => {
+    setPicked([])
+    setSelected(id)
+  }
+  const toggle = (id: string) => edit((bs) => toggleSpan(bs, id))
   const remove = (id: string) => {
-    setBoxes((bs) => bs.filter((b) => b.id !== id))
+    edit((bs) => bs.filter((b) => b.id !== id))
+    setPicked((p) => p.filter((x) => x !== id))
     if (selected === id) setSelected(null)
   }
   // 내보내기: 켜진 박스만 단색으로 칠한 새 PNG. 탐지 중에는 막는다 — 박스가 오기 전에 저장하면 그대로 새어 나간다
@@ -130,11 +165,43 @@ export default function App() {
     }
   }
 
-  const reshape = (id: string, box: Rect) => setBoxes((bs) => bs.map((b) => (b.id === id ? { ...b, box } : b)))
+  const update = (id: string, patch: Partial<Box>) => edit((bs) => bs.map((b) => (b.id === id ? { ...b, ...patch } : b)))
+  const reshape = (id: string, box: Rect) => update(id, { box })
   const add = (box: Rect) => {
     const id = `m${nextManual.current++}`
-    setBoxes((bs) => [...bs, manualBox(id, box)])
+    edit((bs) => [...bs, manualBox(id, box)])
+    select(id)
+  }
+
+  // 목록 줄 클릭: 라벨링 모드에서 Ctrl·Shift+클릭이면 여러 줄을 고른다(같은 스팬으로 묶기용)
+  function pick(id: string, multi: boolean) {
+    if (!labeling || !multi) return select(id)
+    setPicked((p) => {
+      const base = p.length ? p : selected ? [selected] : []
+      return base.includes(id) ? base.filter((x) => x !== id) : [...base, id]
+    })
     setSelected(id)
+  }
+  const link = () => {
+    edit((bs) => linkSpans(bs, picked))
+    setPicked([])
+  }
+  const selectedBox = boxes.find((b) => b.id === selected)
+  const canUnlink = !!selectedBox && boxes.some((b) => b.id !== selectedBox.id && b.spanId === selectedBox.spanId)
+  const unlink = () => {
+    if (selectedBox) edit((bs) => unlinkBox(bs, selectedBox.id, `x${nextSpan.current++}`))
+  }
+
+  function exportLabels() {
+    if (!image || !size) return
+    const missing = problems(boxes, meta)
+    if (missing.length) return setError(`라벨을 내보내려면 채워 주세요: ${missing.join(' · ')}`)
+    setError(null)
+    const json = JSON.stringify(buildAnnotation(boxes, meta, size), null, 2) + '\n'
+    download(new Blob([json], { type: 'application/json' }), `${meta.file.trim().replace(/\.[^.]+$/, '')}.json`)
+    dirty.current = false
+    setNotice(`라벨 JSON을 저장했습니다 (박스 ${boxes.length}개)`)
+    setTimeout(() => setNotice(null), 3000)
   }
 
   // 키보드: Delete 삭제, Esc 선택 해제, 방향키 1px 이동(Shift 10px), Space 켜고 끄기
@@ -142,12 +209,12 @@ export default function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement
       if (t.matches('input:not([type=checkbox]), textarea, select, [contenteditable]')) return // 글자 입력 중
-      if (e.key === 'Escape') return setSelected(null)
+      if (e.key === 'Escape') return select(null)
       const box = boxes.find((b) => b.id === selected)
       if (!box) return
       if (e.key === 'Delete') {
         remove(box.id)
-      } else if (e.key === ' ') {
+      } else if (e.key === ' ' && !labeling) {
         if (t.matches('button, input')) return // 포커스된 버튼·체크박스는 브라우저가 Space로 누른다
         toggle(box.id)
       } else if (e.key in ARROWS && size) {
@@ -195,6 +262,17 @@ export default function App() {
           </select>
           <small>{PRESETS.find((p) => p.id === preset)?.hint}</small>
         </label>
+        <button
+          className={`button toggle${labeling ? ' on' : ''}`}
+          aria-pressed={labeling}
+          title="평가셋 정답 만들기: 박스마다 타입·값을 적고 라벨 JSON으로 내보낸다"
+          onClick={() => {
+            setLabeling((v) => !v)
+            setPicked([])
+          }}
+        >
+          라벨링 모드
+        </button>
         <span className="spacer" />
         {notice && <span className="notice" role="status">{notice}</span>}
         <div className="export">
@@ -232,24 +310,43 @@ export default function App() {
             boxes={boxes}
             selected={selected}
             loading={loading}
+            labeling={labeling}
             onLoad={setSize}
             onBoxClick={(id) => {
-              toggle(id)
-              setSelected(id)
+              if (!labeling) toggle(id) // 라벨링 모드에서 클릭은 선택만
+              select(id)
             }}
-            onSelect={setSelected}
+            onSelect={select}
             onChange={reshape}
             onAdd={add}
           />
           <BoxList
             boxes={boxes}
             selected={selected}
+            picked={picked}
             loading={loading}
+            labeling={labeling}
             latency={latency}
-            onSelect={setSelected}
+            panel={
+              <LabelPanel
+                meta={meta}
+                picked={picked.length}
+                canUnlink={canUnlink}
+                onMeta={(m) => {
+                  dirty.current = true
+                  setMeta(m)
+                }}
+                onLink={link}
+                onUnlink={unlink}
+                onExport={exportLabels}
+              />
+            }
+            onSelect={pick}
             onToggle={toggle}
             onDelete={remove}
-            onSetAll={(to) => setBoxes((bs) => setAll(bs, to))}
+            onSetAll={(to) => edit((bs) => setAll(bs, to))}
+            onType={(id, type) => update(id, { type })}
+            onText={(id, text) => update(id, { text })}
           />
         </main>
       ) : (

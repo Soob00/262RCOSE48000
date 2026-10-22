@@ -11,6 +11,7 @@ export interface Box {
   source: Source | 'manual'
   maskedByDefault: boolean
   masked: boolean // 켜짐 = 내보낼 때 가린다
+  text: string // 라벨링 모드에서 주석자가 적는 화면 속 가짜 값. 서버는 글자를 주지 않는다
 }
 
 // 백엔드가 id·span_id를 채우기 전까지는 박스마다 id를 붙이고, 그 id를 묶음 id로도 쓴다
@@ -26,13 +27,14 @@ export function fromResponse(boxes: DetectBox[]): Box[] {
       source: b.source,
       maskedByDefault: b.masked_by_default,
       masked: b.masked_by_default,
+      text: '',
     }
   })
 }
 
 // 사용자가 드래그로 추가한 박스. 기본 켜짐이고, 다시 /detect를 해도 남는다
 export function manualBox(id: string, box: Rect): Box {
-  return { id, spanId: id, type: 'manual', confidence: null, box, source: 'manual', maskedByDefault: true, masked: true }
+  return { id, spanId: id, type: 'manual', confidence: null, box, source: 'manual', maskedByDefault: true, masked: true, text: '' }
 }
 
 // 다시 탐지하면(프리셋 변경) 서버 박스는 새 결과로 전부 바꾸고, 사용자가 직접 추가한 박스만 남긴다
@@ -47,6 +49,18 @@ export function toggleSpan(boxes: Box[], id: string): Box[] {
   if (!target) return boxes
   return boxes.map((b) => (b.spanId === target.spanId ? { ...b, masked: !target.masked } : b))
 }
+
+// 여러 박스를 한 값(같은 span_id)으로 묶는다. 이미 다른 줄과 묶여 있던 박스는 그 묶음째 합친다
+export function linkSpans(boxes: Box[], ids: string[]): Box[] {
+  const picked = boxes.filter((b) => ids.includes(b.id)).sort(byPosition)
+  if (picked.length < 2) return boxes
+  const spans = new Set(picked.map((b) => b.spanId))
+  return boxes.map((b) => (spans.has(b.spanId) ? { ...b, spanId: picked[0].spanId } : b))
+}
+
+// 묶음에서 한 박스만 뺀다. spanId는 다른 박스와 겹치지 않는 새 값을 받아야 한다
+export const unlinkBox = (boxes: Box[], id: string, spanId: string): Box[] =>
+  boxes.map((b) => (b.id === id ? { ...b, spanId } : b))
 
 // 전부 가리기 / 전부 해제 / 기본값으로(서버가 준 masked_by_default, 수동 추가는 켜짐)
 export function setAll(boxes: Box[], to: 'on' | 'off' | 'default'): Box[] {
