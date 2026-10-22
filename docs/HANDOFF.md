@@ -1,6 +1,6 @@
 # 픽셀클린 인수인계 문서
 
-작성: 2026-10-11 (논문 조사·홀드아웃 수치 반영) · 대상: 이 저장소를 이어받는 팀원
+작성: 2026-10-11 (논문 조사·홀드아웃 수치 반영) · 대상: **AI 담당(과 다음 AI 담당)**. 길다 — 프론트·백엔드·데이터는 README의 역할별 문서만 보면 된다.
 같이 볼 것: [CLAUDE.md](../CLAUDE.md)(작업 지침·범위), [docs/contracts.md](contracts.md)(파트 간 계약),
 [docs/RELATED_WORK.md](RELATED_WORK.md)(선행 연구), [README.md](../README.md)(실행법)
 

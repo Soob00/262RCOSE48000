@@ -3,7 +3,7 @@
 스크린샷을 붙여넣으면 2초 안에 API 키·비밀번호·한국어 개인정보를 찾아 단색 박스로 가려 주는 서비스.
 계획서 v2(개발자 모드, 2026-09-21 범위 축소 결정): https://claude.ai/code/artifact/f9674134-a8b4-44f2-8e67-666d11e319be
 계획서 v1(원본): https://claude.ai/code/artifact/a274380a-3cb1-4bca-8578-272ee6fabaa0
-**새 세션은 작업을 시작하기 전에 [docs/HANDOFF.md](docs/HANDOFF.md)를 먼저 읽을 것.** 현황·측정 수치·지뢰·미구현·우선순위·논문 읽기 순서가 전부 거기 있다. 이 파일(CLAUDE.md)은 규칙, HANDOFF.md는 현황이다.
+**새 Claude 세션은 작업을 시작하기 전에 [docs/HANDOFF.md](docs/HANDOFF.md)를 먼저 읽을 것.** 현황·측정 수치·지뢰·미구현·우선순위·논문 읽기 순서가 전부 거기 있다. 이 파일(CLAUDE.md)은 규칙, HANDOFF.md는 현황이다. (팀원용 안내는 README의 역할별 표 — HANDOFF는 AI 담당 전용.)
 
 ## v2 범위 (v1과 다른 점 — 아래 본문보다 우선)
 

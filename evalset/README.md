@@ -1,5 +1,61 @@
-# evalset/ — 실제 화면 평가셋 (git에 올리지 않음)
+# evalset/ — 실제 화면 평가셋 (데이터 담당)
 
-여기에 `<이름>.png` + `<이름>.json`(정답)을 넣는다. 폴더 내용은 `.gitignore`로 제외되고 이 README만 올라간다.
-원본은 팀 비공개 드라이브에 둔다. 형식은 [docs/contracts.md](../docs/contracts.md) 6절, 구성·조건은 팀 계획 문서의 "데이터 세부".
-가짜 값만 쓴다: `python -c "from pixelclean.data.synth.fakes import Fakes; f=Fakes(); print(f.github_pat(), f.password())"`
+실제 앱 화면에 **가짜 시크릿을 직접 붙여 넣고 캡처**한 스크린샷 + 정답 JSON. 발표에서 쓸 유일한 "실제 화면" 숫자가 여기서 나온다.
+폴더 내용은 git에 올라가지 않는다(이 README만). 원본은 팀 비공개 드라이브에 둔다.
+
+## 목표
+
+- **100장 (최소 50장).** 100장이면 시크릿 약 300개 → 미탐 3%와 5%를 구분할 수 있다.
+- 11월 초까지 50장, 11월 중순까지 100장.
+
+## 만드는 법
+
+1. 가짜 값 뽑기 — 실제 키는 절대 쓰지 않는다:
+   ```
+   .venv\Scripts\python -c "from pixelclean.data.synth.fakes import Fakes; f=Fakes(); print(f.github_pat()); print(f.password()); print(f.connection_string()); print(f.jwt())"
+   ```
+2. 실제 앱(터미널, VS Code, 브라우저 설정 화면, 슬랙/카톡, 에러 페이지, 개발자 도구)에 그 값을 붙여 넣고 **캡처**.
+3. 파일명 `<종류>_<번호>.png` (예: `chat_012.png`). 같은 이름의 `.json`에 정답을 적는다(형식은 아래).
+4. 정답 JSON은 프론트의 "라벨 JSON 내보내기" 버튼으로 만든다. 버튼이 아직 없으면 캡처하면서 표(파일명·타입·붙여 넣은 값·대략 위치)만 적어 두면 AI 담당이 JSON으로 바꿔 준다.
+
+## 구성 (대략 비율)
+
+| 화면 | 비율 | 넣을 것 |
+| --- | --- | --- |
+| 채팅·메신저 | 25% | 형식 없는 비밀번호("비번 X야"), `admin / pw`, 한국어 문장 |
+| 터미널 | 20% | `.env` 출력, DB 접속 문자열, 줄바꿈된 긴 토큰 |
+| IDE·설정 파일 | 20% | yaml/json/.env, PEM 개인 키 블록 |
+| 브라우저 관리자 화면·표 | 15% | "Client Secret", "Access Token" 칸 |
+| 개발자 도구·네트워크 | 10% | `Authorization: Bearer …`, 줄바꿈된 JWT |
+| 로그·에러 페이지 | 10% | 로그 줄 안의 토큰 |
+
+- **시크릿이 없는 화면도 15~20장** 넣는다(오탐 측정용). 대부분 화면에 커밋 해시·UUID·`YOUR_API_KEY` 같은 가짜 후보를 섞는다.
+- 조건: 다크 테마 30% 이상, 줄바꿈된 값 20% 이상, 카톡·슬랙을 거쳐 재압축된 것 15% 이상, 일부가 가려진 것 몇 장.
+- 정규식이 잘 잡는 AWS 키만 잔뜩 넣으면 의미 없다. "형식 없는 비밀번호·채팅·줄바꿈 토큰"처럼 **우리만 잡을 수 있는 것** 위주로.
+
+## 정답 JSON 형식 (`docs/contracts.md` 6절)
+
+```json
+{
+  "format": "pixelclean-annotation", "version": 1,
+  "image": {"file": "chat_012.png", "width": 1920, "height": 1080},
+  "screen_kind": "chat",
+  "conditions": ["dark"],
+  "annotator": "A",
+  "boxes": [
+    {"id": "b0", "span_id": "s0", "type": "password", "box": [x, y, w, h], "text": "붙여 넣은 가짜 값 그대로"}
+  ]
+}
+```
+
+- `screen_kind`: terminal / ide / devtools / error_page / chat / admin / other
+- `conditions`: dark / wrapped(줄바꿈) / occluded(일부 가림) / recompressed(재압축)
+- `type`: api_key / token / password / connection_string / private_key (이번 학기 5종). 개인정보가 있으면 phone / email 등으로 적되, 집계는 5종만 한다.
+- 한 값이 여러 줄로 쪼개졌으면 박스는 줄마다, `span_id`는 같게.
+- `text`는 붙여 넣은 가짜 값 그대로(OCR이 얼마나 틀리는지 재는 데 쓴다).
+
+## 분담
+
+- 데이터 담당이 주도, 백엔드·프론트가 각각 1/3씩 라벨.
+- 20장은 두 사람이 따로 라벨해서 일치도를 잰다.
+- AI 담당은 이 폴더를 **보지 않는다**(평가의 독립성). 평가 실행은 `python -m pixelclean.eval.evalset --dir evalset` (AI 담당이 만드는 중).
