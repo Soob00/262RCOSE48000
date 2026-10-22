@@ -13,6 +13,8 @@ body { margin: 0; }
 .button { padding: 6px 12px; border: 1px solid #d0d7de; border-radius: 6px; background: #fff; font-size: 14px; cursor: pointer; }
 .button.primary { background: #1f6feb; border-color: #1f6feb; color: #fff; }
 .spacer { flex: 1; }
+.preset { display: flex; align-items: center; gap: 6px; color: #57606a; font-size: 13px; }
+.preset select { padding: 5px 6px; border: 1px solid #d0d7de; border-radius: 6px; background: #fff; color: #1f2328; font-size: 14px; }
 .notice { color: #1a7f37; font-size: 13px; }
 .colors { display: flex; align-items: center; gap: 6px; color: #57606a; font-size: 13px; }
 .colors label { position: relative; display: flex; cursor: pointer; }

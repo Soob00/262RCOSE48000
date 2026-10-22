@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { DetectBox } from './api.ts'
-import { byPosition, fromCorners, fromResponse, manualBox, moveBy, setAll, toggleSpan } from './boxes.ts'
+import { byPosition, fromCorners, fromResponse, manualBox, moveBy, replaceServerBoxes, setAll, toggleSpan } from './boxes.ts'
 import { pixelRect } from './export.ts'
 
 const raw = (over: Partial<DetectBox> = {}): DetectBox => ({
@@ -28,6 +28,12 @@ test('기본값으로: 서버 박스는 masked_by_default로, 수동 추가는 �
   const boxes = [...fromResponse([raw(), raw({ type: 'hash_or_id', masked_by_default: false })]), manualBox('m0', [1, 1, 5, 5])]
   assert.deepEqual(setAll(boxes, 'off').map((b) => b.masked), [false, false, false])
   assert.deepEqual(setAll(setAll(boxes, 'off'), 'default').map((b) => b.masked), [true, false, true])
+})
+
+test('다시 탐지하면 서버 박스는 새 결과로 바뀌고 수동 추가 박스는 남는다', () => {
+  const before = [...fromResponse([raw({ type: 'token' }), raw({ type: 'password' })]), manualBox('m0', [1, 1, 5, 5])]
+  const after = replaceServerBoxes(before, fromResponse([raw({ type: 'api_key' })]))
+  assert.deepEqual(after.map((b) => `${b.id}:${b.type}`), ['m0:manual', 'b0:api_key'])
 })
 
 test('내보낼 때 박스는 바깥쪽 정수 픽셀로 넓혀 칠한다 (가장자리 반투명 방지)', () => {

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { detect } from './api.ts'
+import { detect, type Preset, PRESETS } from './api.ts'
 import BoxList from './BoxList.tsx'
-import { type Box, fromResponse, manualBox, moveBy, type Rect, setAll, toggleSpan } from './boxes.ts'
+import { type Box, fromResponse, manualBox, moveBy, type Rect, replaceServerBoxes, setAll, toggleSpan } from './boxes.ts'
 import { download, MASK_COLORS, renderMasked } from './export.ts'
 import Viewer from './Viewer.tsx'
 
@@ -18,29 +18,41 @@ export default function App() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [color, setColor] = useState(MASK_COLORS[0].value)
+  const [preset, setPreset] = useState<Preset>('balanced')
   const [notice, setNotice] = useState<string | null>(null)
   const pending = useRef<AbortController | null>(null)
   const nextManual = useRef(0)
 
-  async function open(file: File) {
+  function open(file: File) {
     if (!ACCEPTED.includes(file.type)) return setError('PNG, JPEG, WebP 이미지만 넣을 수 있습니다.')
     if (file.size > MAX_BYTES) return setError('이미지가 너무 큽니다 (최대 15MB).')
-    pending.current?.abort() // 앞 요청의 응답이 늦게 와서 새 이미지 위에 그려지는 것을 막는다
-    const ctrl = (pending.current = new AbortController())
     setImage({ file, url: URL.createObjectURL(file) })
     setSize(null)
-    setBoxes([])
+    setBoxes([]) // 새 이미지면 수동 추가 박스도 비운다
+    run(file, preset)
+  }
+
+  // 탐지 요청. 응답이 오면 서버 박스를 새 결과로 바꾸고 수동 추가 박스는 남긴다
+  async function run(file: File, p: Preset) {
+    pending.current?.abort() // 앞 요청의 응답이 늦게 와서 새 결과를 덮어쓰는 것을 막는다
+    const ctrl = (pending.current = new AbortController())
     setSelected(null)
     setError(null)
     setLoading(true)
     try {
-      const res = await detect(file, ctrl.signal)
-      if (!ctrl.signal.aborted) setBoxes(fromResponse(res.boxes))
+      const res = await detect(file, p, ctrl.signal)
+      if (!ctrl.signal.aborted) setBoxes((bs) => replaceServerBoxes(bs, fromResponse(res.boxes)))
     } catch (e) {
       if (!ctrl.signal.aborted) setError(e instanceof Error ? e.message : String(e))
     } finally {
       if (pending.current === ctrl) setLoading(false)
     }
+  }
+
+  // 프리셋을 바꾸면 같은 이미지로 바로 다시 탐지한다
+  function changePreset(p: Preset) {
+    setPreset(p)
+    if (image) run(image.file, p)
   }
 
   // 이미지를 바꾸면 이전 object URL을 해제한다
@@ -148,6 +160,17 @@ export default function App() {
               e.target.value = '' // 같은 파일을 다시 골라도 change가 나게
             }}
           />
+        </label>
+        <label className="preset">
+          민감도
+          <select value={preset} onChange={(e) => changePreset(e.target.value as Preset)}>
+            {PRESETS.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+          <small>{PRESETS.find((p) => p.id === preset)?.hint}</small>
         </label>
         <span className="spacer" />
         {notice && <span className="notice" role="status">{notice}</span>}

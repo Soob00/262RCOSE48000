@@ -1,5 +1,14 @@
 // 백엔드 계약: docs/contracts.md 2절. 개발 서버가 /api → localhost:8000 으로 넘긴다.
 export type Source = 'rule' | 'model' | 'both'
+export type Preset = 'strict' | 'balanced' | 'relaxed'
+
+// 민감도 프리셋(FRONTEND_REQUEST 3-2절). 임계값은 백엔드 presets.yaml에만 있고 프론트는 이름만 보낸다.
+// GET /meta가 생기면 목록과 기본값을 거기서 받는다
+export const PRESETS: { id: Preset; label: string; hint: string }[] = [
+  { id: 'strict', label: '엄격', hint: '의심스러우면 다 가린다' },
+  { id: 'balanced', label: '균형 (기본)', hint: '보통' },
+  { id: 'relaxed', label: '완화', hint: '확실한 것만 가린다' },
+]
 
 export interface DetectBox {
   id: string
@@ -18,9 +27,10 @@ export interface DetectResponse {
   image_size: [number, number]
 }
 
-export async function detect(image: Blob, signal?: AbortSignal): Promise<DetectResponse> {
+export async function detect(image: Blob, preset: Preset, signal?: AbortSignal): Promise<DetectResponse> {
   const form = new FormData()
   form.append('image', image)
+  form.append('preset', preset)
   const res = await fetch('/api/detect', { method: 'POST', body: form, signal })
   if (res.status === 502) throw new Error('백엔드(localhost:8000)에 연결할 수 없습니다. 서버가 켜져 있는지 확인하세요.')
   if (!res.ok) {

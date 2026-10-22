@@ -35,6 +35,9 @@ export function manualBox(id: string, box: Rect): Box {
   return { id, spanId: id, type: 'manual', confidence: null, box, source: 'manual', maskedByDefault: true, masked: true }
 }
 
+// 다시 탐지하면(프리셋 변경) 서버 박스는 새 결과로 전부 바꾸고, 사용자가 직접 추가한 박스만 남긴다
+export const replaceServerBoxes = (boxes: Box[], fresh: Box[]) => [...boxes.filter((b) => b.source === 'manual'), ...fresh]
+
 // 목록 순서: 위→아래, 같은 높이면 왼쪽→오른쪽. 추가·이동한 박스도 같은 규칙으로 끼워 넣는다
 export const byPosition = (a: Box, b: Box) => a.box[1] - b.box[1] || a.box[0] - b.box[0]
 
