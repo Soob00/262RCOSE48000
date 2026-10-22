@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { detect } from './api.ts'
 import BoxList from './BoxList.tsx'
 import { type Box, fromResponse, manualBox, moveBy, type Rect, setAll, toggleSpan } from './boxes.ts'
+import { download, MASK_COLORS, renderMasked } from './export.ts'
 import Viewer from './Viewer.tsx'
 
 const ACCEPTED = ['image/png', 'image/jpeg', 'image/webp']
@@ -16,6 +17,8 @@ export default function App() {
   const [selected, setSelected] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [color, setColor] = useState(MASK_COLORS[0].value)
+  const [notice, setNotice] = useState<string | null>(null)
   const pending = useRef<AbortController | null>(null)
   const nextManual = useRef(0)
 
@@ -70,6 +73,33 @@ export default function App() {
     setBoxes((bs) => bs.filter((b) => b.id !== id))
     if (selected === id) setSelected(null)
   }
+  // 내보내기: 켜진 박스만 단색으로 칠한 새 PNG. 탐지 중에는 막는다 — 박스가 오기 전에 저장하면 그대로 새어 나간다
+  const masked = boxes.filter((b) => b.masked).length
+  const canExport = image !== null && !loading
+  const done = (what: string) => {
+    setNotice(`${what} (박스 ${masked}개 가림)`)
+    setTimeout(() => setNotice(null), 3000)
+  }
+  async function save() {
+    if (!image) return
+    try {
+      download(await renderMasked(image.file, boxes, color), `${image.file.name.replace(/\.[^.]+$/, '')}_masked.png`)
+      done('PNG로 저장했습니다')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+  }
+  async function copy() {
+    if (!image) return
+    try {
+      // Blob 대신 Promise를 넘겨야 Safari에서도 클릭 직후(사용자 동작)로 인정된다
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': renderMasked(image.file, boxes, color) })])
+      done('클립보드에 복사했습니다')
+    } catch (e) {
+      setError(`클립보드에 복사하지 못했습니다: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+
   const reshape = (id: string, box: Rect) => setBoxes((bs) => bs.map((b) => (b.id === id ? { ...b, box } : b)))
   const add = (box: Rect) => {
     const id = `m${nextManual.current++}`
@@ -119,6 +149,23 @@ export default function App() {
             }}
           />
         </label>
+        <span className="spacer" />
+        {notice && <span className="notice" role="status">{notice}</span>}
+        <div className="colors" role="radiogroup" aria-label="가림 색">
+          가림 색
+          {MASK_COLORS.map((c) => (
+            <label key={c.value} title={c.label}>
+              <input type="radio" name="mask-color" checked={color === c.value} onChange={() => setColor(c.value)} aria-label={c.label} />
+              <span className="swatch" style={{ background: c.value }} />
+            </label>
+          ))}
+        </div>
+        <button className="button" disabled={!canExport} onClick={save} title={loading ? '탐지가 끝난 뒤 저장할 수 있습니다' : undefined}>
+          PNG 저장
+        </button>
+        <button className="button primary" disabled={!canExport} onClick={copy} title={loading ? '탐지가 끝난 뒤 복사할 수 있습니다' : undefined}>
+          클립보드 복사
+        </button>
       </header>
       {error && <p className="error" role="alert">{error}</p>}
       {image ? (
