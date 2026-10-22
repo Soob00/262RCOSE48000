@@ -142,7 +142,12 @@ export default function Viewer({ url, size, boxes, selected, loading, onLoad, on
             )
           })}
         {size && draft && <div className="box draft" style={place(draft, size)} />}
-        {loading && <div className="busy">탐지 중…</div>}
+        {loading && (
+          <div className="busy">
+            <span className="spinner" />
+            탐지 중…
+          </div>
+        )}
       </div>
     </div>
   )

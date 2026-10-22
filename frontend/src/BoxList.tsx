@@ -32,7 +32,10 @@ export default function BoxList({ boxes, selected, loading, latency, onSelect, o
   return (
     <aside className="list">
       <div className="list-head">
-        <h2>박스 {boxes.length}개</h2>
+        <div className="list-title">
+          <h2>박스 {boxes.length}개</h2>
+          <span>가림 {boxes.filter((b) => b.masked).length}개</span>
+        </div>
         {latency && (
           <p
             className={`latency${latency.roundtrip > TARGET_MS ? ' slow' : ''}`}
@@ -43,7 +46,7 @@ export default function BoxList({ boxes, selected, loading, latency, onSelect, o
             {ms(latency.detect)})
           </p>
         )}
-        <div className="bulk">
+        <div className="segmented" role="group" aria-label="한꺼번에 바꾸기">
           <button className="button" disabled={!boxes.length} onClick={() => onSetAll('on')}>
             전부 가리기
           </button>
@@ -77,10 +80,10 @@ export default function BoxList({ boxes, selected, loading, latency, onSelect, o
                   {info.label}
                 </span>
                 {b.confidence !== null && <span className="conf">{Math.round(b.confidence * 100)}%</span>}
-                <span className="badge">{SOURCE_LABEL[b.source]}</span>
+                <span className={`badge${b.source === 'manual' ? ' manual' : ''}`}>{SOURCE_LABEL[b.source]}</span>
                 {n > 1 && <span className="badge">{n}줄</span>}
                 <button
-                  className="remove"
+                  className="icon-button remove"
                   aria-label="삭제"
                   onClick={(e) => {
                     e.stopPropagation()
@@ -94,11 +97,29 @@ export default function BoxList({ boxes, selected, loading, latency, onSelect, o
           })}
         </ul>
       )}
-      <p className="keys">
-        빈 곳 드래그: 추가 · 박스 드래그: 이동 · 모서리: 크기
-        <br />
-        Delete 삭제 · Esc 선택 해제 · 방향키 이동(Shift 10px) · Space 켜고 끄기
-      </p>
+      <footer className="keys">
+        <p>클릭 켜고 끄기 · 빈 곳 드래그 추가 · 박스 드래그 이동 · 모서리 크기</p>
+        <dl>
+          <div>
+            <dt><kbd>Space</kbd></dt>
+            <dd>켜고 끄기</dd>
+          </div>
+          <div>
+            <dt><kbd>Delete</kbd></dt>
+            <dd>삭제</dd>
+          </div>
+          <div>
+            <dt><kbd>Esc</kbd></dt>
+            <dd>선택 해제</dd>
+          </div>
+          <div>
+            <dt><kbd>←↑↓→</kbd></dt>
+            <dd>
+              이동 · <kbd>Shift</kbd> 10px
+            </dd>
+          </div>
+        </dl>
+      </footer>
     </aside>
   )
 }

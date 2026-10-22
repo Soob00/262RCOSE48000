@@ -21,6 +21,8 @@ export default function App() {
   const [preset, setPreset] = useState<Preset>('balanced')
   const [notice, setNotice] = useState<string | null>(null)
   const [latency, setLatency] = useState<(LatencyMs & { roundtrip: number }) | null>(null)
+  const [dragging, setDragging] = useState(false) // 파일을 창 위로 끌고 오는 중
+  const fileInput = useRef<HTMLInputElement>(null)
   const pending = useRef<AbortController | null>(null)
   const nextManual = useRef(0)
 
@@ -71,18 +73,27 @@ export default function App() {
       const file = e.clipboardData?.files[0]
       if (file) open(file)
     }
-    const onDragOver = (e: DragEvent) => e.preventDefault()
+    const onDragOver = (e: DragEvent) => {
+      e.preventDefault()
+      if (e.dataTransfer?.types.includes('Files')) setDragging(true)
+    }
+    const onDragLeave = (e: DragEvent) => {
+      if (!e.relatedTarget) setDragging(false) // 창 밖으로 나갔을 때만 (안쪽 요소 사이 이동은 무시)
+    }
     const onDrop = (e: DragEvent) => {
       e.preventDefault()
+      setDragging(false)
       const file = e.dataTransfer?.files[0]
       if (file) open(file)
     }
     window.addEventListener('paste', onPaste)
     window.addEventListener('dragover', onDragOver)
+    window.addEventListener('dragleave', onDragLeave)
     window.addEventListener('drop', onDrop)
     return () => {
       window.removeEventListener('paste', onPaste)
       window.removeEventListener('dragover', onDragOver)
+      window.removeEventListener('dragleave', onDragLeave)
       window.removeEventListener('drop', onDrop)
     }
   })
@@ -152,22 +163,27 @@ export default function App() {
   })
 
   return (
-    <div className="app">
+    // 끌기를 취소하면 dragleave가 안 오는 경우가 있다 — 그다음 마우스 움직임에서 표시를 끈다
+    <div className="app" onPointerMove={dragging ? () => setDragging(false) : undefined}>
       <header className="bar">
-        <h1>픽셀클린</h1>
-        <label className="button">
+        <div className="brand">
+          <Logo />
+          <h1>픽셀클린</h1>
+        </div>
+        <button className="button" onClick={() => fileInput.current?.click()}>
           이미지 선택
-          <input
-            type="file"
-            accept={ACCEPTED.join(',')}
-            hidden
-            onChange={(e) => {
-              const file = e.target.files?.[0]
-              if (file) open(file)
-              e.target.value = '' // 같은 파일을 다시 골라도 change가 나게
-            }}
-          />
-        </label>
+        </button>
+        <input
+          ref={fileInput}
+          type="file"
+          accept={ACCEPTED.join(',')}
+          hidden
+          onChange={(e) => {
+            const file = e.target.files?.[0]
+            if (file) open(file)
+            e.target.value = '' // 같은 파일을 다시 골라도 change가 나게
+          }}
+        />
         <label className="preset">
           민감도
           <select value={preset} onChange={(e) => changePreset(e.target.value as Preset)}>
@@ -181,23 +197,32 @@ export default function App() {
         </label>
         <span className="spacer" />
         {notice && <span className="notice" role="status">{notice}</span>}
-        <div className="colors" role="radiogroup" aria-label="가림 색">
-          가림 색
-          {MASK_COLORS.map((c) => (
-            <label key={c.value} title={c.label}>
-              <input type="radio" name="mask-color" checked={color === c.value} onChange={() => setColor(c.value)} aria-label={c.label} />
-              <span className="swatch" style={{ background: c.value }} />
-            </label>
-          ))}
+        <div className="export">
+          <div className="colors" role="radiogroup" aria-label="가림 색">
+            <span>가림 색</span>
+            {MASK_COLORS.map((c) => (
+              <label key={c.value} title={c.label}>
+                <input type="radio" name="mask-color" checked={color === c.value} onChange={() => setColor(c.value)} aria-label={c.label} />
+                <span className="swatch" style={{ background: c.value }} />
+              </label>
+            ))}
+          </div>
+          <button className="button" disabled={!canExport} onClick={save} title={loading ? '탐지가 끝난 뒤 저장할 수 있습니다' : undefined}>
+            PNG 저장
+          </button>
+          <button className="button primary" disabled={!canExport} onClick={copy} title={loading ? '탐지가 끝난 뒤 복사할 수 있습니다' : undefined}>
+            클립보드 복사
+          </button>
         </div>
-        <button className="button" disabled={!canExport} onClick={save} title={loading ? '탐지가 끝난 뒤 저장할 수 있습니다' : undefined}>
-          PNG 저장
-        </button>
-        <button className="button primary" disabled={!canExport} onClick={copy} title={loading ? '탐지가 끝난 뒤 복사할 수 있습니다' : undefined}>
-          클립보드 복사
-        </button>
       </header>
-      {error && <p className="error" role="alert">{error}</p>}
+      {error && (
+        <div className="error" role="alert">
+          <span>{error}</span>
+          <button className="icon-button" aria-label="오류 닫기" onClick={() => setError(null)}>
+            ×
+          </button>
+        </div>
+      )}
       {image ? (
         <main className="workspace">
           <Viewer
@@ -229,12 +254,33 @@ export default function App() {
         </main>
       ) : (
         <div className="dropzone">
-          <p>
-            스크린샷을 <b>붙여넣거나(Ctrl+V)</b> 여기로 <b>끌어다 놓거나</b> <b>이미지 선택</b>을 누르세요.
-          </p>
-          <small>PNG · JPEG · WebP, 15MB 이하</small>
+          <div className="dropzone-card">
+            <Logo size={44} />
+            <h2>스크린샷을 붙여넣으세요</h2>
+            <p>
+              <kbd>Ctrl</kbd> + <kbd>V</kbd> (Mac은 <kbd>⌘</kbd> + <kbd>V</kbd>)로 붙여넣거나, 이미지 파일을 이 창에 끌어다 놓으세요.
+            </p>
+            <button className="button primary" onClick={() => fileInput.current?.click()}>
+              이미지 선택
+            </button>
+            <small>PNG · JPEG · WebP, 15MB 이하</small>
+            <p className="privacy">이미지는 어디에도 저장하지 않습니다. 로컬 탐지 서버로만 보내고, 결과는 이 탭의 메모리에만 둡니다.</p>
+          </div>
         </div>
       )}
+      {dragging && <div className="drop-overlay">놓으면 바로 검사합니다</div>}
     </div>
+  )
+}
+
+// 스크린샷 속 한 줄을 단색 막대로 가린 모양
+function Logo({ size = 22 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="2.5" y="3.5" width="19" height="17" rx="3" fill="none" stroke="currentColor" strokeWidth="1.6" />
+      <rect x="6" y="7.6" width="7" height="1.8" rx="0.9" fill="currentColor" opacity="0.5" />
+      <rect x="6" y="11.2" width="12" height="3.4" rx="0.6" fill="var(--accent)" />
+      <rect x="6" y="16.4" width="9" height="1.8" rx="0.9" fill="currentColor" opacity="0.5" />
+    </svg>
   )
 }
