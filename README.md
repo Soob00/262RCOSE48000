@@ -3,6 +3,7 @@
 스크린샷 속 API 키·비밀번호·한국어 개인정보를 찾아 복원 불가능한 단색 박스로 가린다.
 
 **이 저장소를 처음 본다면 [docs/HANDOFF.md](docs/HANDOFF.md)부터 읽을 것.**
+프론트 담당은 [docs/FRONTEND_REQUEST.md](docs/FRONTEND_REQUEST.md)(요청 순서·API 응답·라벨 JSON 형식), 전체 일정은 팀 계획 문서를 볼 것.
 
 ```
 스크린샷 → 전처리 → OCR → 라인→블록 병합 → Stage 0 룰 ∪ Stage 1 AI → Stage 2 오탐 필터 → 픽셀 박스 → 검수 UI → PNG 재인코딩
