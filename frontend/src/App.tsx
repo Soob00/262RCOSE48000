@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { detect, type Preset, PRESETS } from './api.ts'
+import { detect, type LatencyMs, type Preset, PRESETS } from './api.ts'
 import BoxList from './BoxList.tsx'
 import { type Box, fromResponse, manualBox, moveBy, type Rect, replaceServerBoxes, setAll, toggleSpan } from './boxes.ts'
 import { download, MASK_COLORS, renderMasked } from './export.ts'
@@ -20,6 +20,7 @@ export default function App() {
   const [color, setColor] = useState(MASK_COLORS[0].value)
   const [preset, setPreset] = useState<Preset>('balanced')
   const [notice, setNotice] = useState<string | null>(null)
+  const [latency, setLatency] = useState<(LatencyMs & { roundtrip: number }) | null>(null)
   const pending = useRef<AbortController | null>(null)
   const nextManual = useRef(0)
 
@@ -38,10 +39,16 @@ export default function App() {
     const ctrl = (pending.current = new AbortController())
     setSelected(null)
     setError(null)
+    setLatency(null)
     setLoading(true)
     try {
+      const t0 = performance.now()
       const res = await detect(file, p, ctrl.signal)
-      if (!ctrl.signal.aborted) setBoxes((bs) => replaceServerBoxes(bs, fromResponse(res.boxes)))
+      if (!ctrl.signal.aborted) {
+        setBoxes((bs) => replaceServerBoxes(bs, fromResponse(res.boxes)))
+        // 왕복 = 업로드 + 서버 처리 + 응답 받기. 사용자가 실제로 기다린 시간이다
+        setLatency({ ...res.latency_ms, roundtrip: performance.now() - t0 })
+      }
     } catch (e) {
       if (!ctrl.signal.aborted) setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -213,6 +220,7 @@ export default function App() {
             boxes={boxes}
             selected={selected}
             loading={loading}
+            latency={latency}
             onSelect={setSelected}
             onToggle={toggle}
             onDelete={remove}

@@ -20,10 +20,16 @@ export interface DetectBox {
   masked_by_default: boolean
 }
 
+export interface LatencyMs {
+  ocr: number
+  detect: number
+  total: number // 서버가 잰 OCR + 탐지 (업로드·네트워크 제외)
+}
+
 export interface DetectResponse {
   model_version: string
   boxes: DetectBox[]
-  latency_ms: { ocr: number; detect: number; total: number }
+  latency_ms: LatencyMs
   image_size: [number, number]
 }
 

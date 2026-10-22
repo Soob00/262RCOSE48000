@@ -1,13 +1,17 @@
 import { useEffect } from 'react'
+import type { LatencyMs } from './api.ts'
 import { type Box, byPosition } from './boxes.ts'
 import { typeInfo } from './taxonomy.ts'
 
 const SOURCE_LABEL = { rule: '규칙', model: '모델', both: '규칙+모델', manual: '수동' }
+const TARGET_MS = 2000 // KPI: E2E 2초 이내
+const ms = (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(2)}초` : `${Math.round(v)}ms`)
 
 interface Props {
   boxes: Box[]
   selected: string | null
   loading: boolean
+  latency: (LatencyMs & { roundtrip: number }) | null
   onSelect: (id: string) => void
   onToggle: (id: string) => void
   onDelete: (id: string) => void
@@ -15,7 +19,7 @@ interface Props {
 }
 
 // 가려질 글자 자체는 절대 보여 주지 않는다 — 타입·신뢰도·출처만
-export default function BoxList({ boxes, selected, loading, onSelect, onToggle, onDelete, onSetAll }: Props) {
+export default function BoxList({ boxes, selected, loading, latency, onSelect, onToggle, onDelete, onSetAll }: Props) {
   const lines = new Map<string, number>()
   for (const b of boxes) lines.set(b.spanId, (lines.get(b.spanId) ?? 0) + 1)
   const rows = [...boxes].sort(byPosition)
@@ -29,6 +33,16 @@ export default function BoxList({ boxes, selected, loading, onSelect, onToggle, 
     <aside className="list">
       <div className="list-head">
         <h2>박스 {boxes.length}개</h2>
+        {latency && (
+          <p
+            className={`latency${latency.roundtrip > TARGET_MS ? ' slow' : ''}`}
+            title="왕복: 요청을 보내고 결과를 받기까지(업로드 포함). 서버: 백엔드가 잰 OCR + 탐지. 목표는 2초 이내"
+          >
+            왕복 {ms(latency.roundtrip)}
+            {latency.roundtrip > TARGET_MS && ' (2초 초과)'} · 서버 {ms(latency.total)} (OCR {ms(latency.ocr)} + 탐지{' '}
+            {ms(latency.detect)})
+          </p>
+        )}
         <div className="bulk">
           <button className="button" disabled={!boxes.length} onClick={() => onSetAll('on')}>
             전부 가리기
