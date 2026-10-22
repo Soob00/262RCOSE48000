@@ -1,0 +1,35 @@
+[project]
+name = "pixelclean"
+version = "0.1.0"
+description = "스크린샷 속 API 키·비밀번호·한국어 개인정보를 찾아 단색 박스로 가리는 서비스"
+requires-python = ">=3.10"
+# 전부 Apache-2.0 / MIT / BSD 계열. Piiranha(NC-ND), EXAONE(NC), OmniParser 검출기(AGPL), macshot 코드(GPLv3)는 쓰지 않는다.
+dependencies = [
+    "pydantic>=2.6",
+    "pyyaml>=6",
+    "tomli>=2; python_version < '3.11'",
+    "numpy>=1.26",
+    "pillow>=10",
+    "opencv-python-headless>=4.9",
+    "lightgbm>=4.3",
+]
+
+[project.optional-dependencies]
+ocr = ["rapidocr>=3.4", "onnxruntime>=1.18"]
+paddle = ["paddleocr>=3.0", "paddlepaddle>=3.0"]
+server = ["fastapi>=0.110", "uvicorn[standard]>=0.29", "python-multipart>=0.0.9"]
+synth = ["faker>=25", "playwright>=1.44"]
+# datasets는 쓰지 않는다 — 설치돼 있으면 Trainer가 import해서 huggingface-hub 버전 충돌을 낸다(2026-10-11 서버에서 실제 발생).
+# 드라이버 535(CUDA 12.2) 서버: torch는 cu121 휠(2.5.1), transformers는 4.x를 쓸 것 — 5.x는 torch 2.6+ 필요.
+train = ["torch>=2.2,<2.6", "transformers>=4.41,<5", "accelerate>=1.3,<2", "safetensors>=0.4", "seqeval>=1.2", "scikit-learn>=1.4"]
+dev = ["pytest>=8", "httpx>=0.27"]
+
+[tool.setuptools.packages.find]
+include = ["pixelclean*"]
+
+[tool.setuptools.package-data]
+pixelclean = ["detect/rules/gitleaks.toml", "data/label_map.yaml"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

@@ -1,0 +1,163 @@
+import pytest
+
+from pixelclean.data.augment import ocr_noise
+from pixelclean.data.loaders import check_role, load
+from pixelclean.data.synth.align import transfer_spans
+from pixelclean.data.synth.fakes import Fakes
+from pixelclean.data.synth.templates import HOLDOUT, TEMPLATES, assert_no_holdout, make_sample, template_ids
+from pixelclean.data.to_char_bio import (bio_to_spans, from_fragments, from_spans, from_token_bio, map_label,
+                                         spans_to_bio, to_char_bio)
+from pixelclean.detect.filter.features import FEATURE_NAMES, extract
+from pixelclean.detect.pipeline import detect, merge_spans
+from pixelclean.eval.metrics import Counts, box_coverage, box_iou, cohen_kappa, pixel_scores
+from pixelclean.schema import ALL_TYPES, DetectResponse, Span, bio_labels
+
+
+def test_taxonomy_is_15_classes_31_labels():
+    assert len(ALL_TYPES) == 15 and len(bio_labels()) == 31
+
+
+def test_schema_contract_roundtrip():
+    payload = {"boxes": [{"type": "api_key", "confidence": 0.97, "box": [1, 2, 3, 4], "source": "both",
+                          "masked_by_default": True}],
+               "latency_ms": {"ocr": 1, "detect": 2, "total": 3}, "image_size": [100, 50]}
+    assert DetectResponse.model_validate(payload).model_dump(mode="json")["boxes"][0]["box"] == [1, 2, 3, 4]
+    with pytest.raises(Exception):
+        DetectResponse.model_validate({**payload, "boxes": [{**payload["boxes"][0], "type": "ssn"}]})
+
+
+def test_three_label_forms_agree():
+    text = "문의 홍길동 010-5555-0199"
+    a = from_spans(text, [(3, 6, "PS_NAME"), (7, 20, "QT_MOBILE")], "kdpii")
+    b = from_token_bio(["문의", "홍길동", "010-5555-0199"], ["O", "B-PS_NAME", "B-QT_MOBILE"], "kdpii")
+    c = from_fragments([("문의 ", None), ("홍길동", "NAME"), (" ", None), ("010-5555-0199", "PHONE_NUM")], "spy")
+    assert a.text == b.text == c.text == text
+    assert a.spans == b.spans == c.spans == [(3, 6, "name"), (7, 20, "phone")]
+    chars, tags = to_char_bio(a)
+    assert len(chars) == len(tags) == len(text)
+    assert tags[3:6] == ["B-name", "I-name", "I-name"] and bio_to_spans(tags) == a.spans
+
+
+def test_multi_token_entity_becomes_one_span():
+    ex = from_token_bio(["서울시", "강남구", "에서"], ["B-LC_ADDRESS", "I-LC_ADDRESS", "O"], "kdpii")
+    assert ex.spans == [(0, 7, "address")]
+
+
+def test_unknown_label_is_loud_and_dropped_label_is_silent():
+    with pytest.raises(KeyError):
+        map_label("kdpii", "B-NOT_A_LABEL")
+    assert map_label("ai4privacy", "DATE") is None
+
+
+def test_eval_only_datasets_cannot_be_opened_for_training():
+    for name in ("kdpii", "spy", "evalset500"):
+        with pytest.raises(PermissionError):
+            check_role(name, "train")
+    with pytest.raises(PermissionError):
+        load("spy", [], "train")
+    assert list(load("spy", [{"fragments": [("a", None)]}], "evaluate"))[0].text == "a"
+
+
+def test_synth_spans_point_at_generated_values():
+    f = Fakes(3)
+    for kind in TEMPLATES:
+        for _ in range(20):
+            s = make_sample(f, kind)
+            assert s.spans and spans_to_bio(s.text, s.spans)
+            for a, b, _typ in s.spans:
+                assert s.text[a:b].strip() == s.text[a:b] != ""
+
+
+def test_holdout_templates_never_reach_train_split():
+    f = Fakes(5)
+    for kind in TEMPLATES:
+        assert template_ids(kind, "train") and template_ids(kind, "holdout")
+    for _ in range(300):
+        assert not HOLDOUT.intersection(make_sample(f, split="train").templates)
+        assert set(make_sample(f, split="holdout").templates) <= HOLDOUT
+    with pytest.raises(PermissionError):
+        assert_no_holdout(["terminal/0", sorted(HOLDOUT)[0]])
+
+
+def test_split_all_keeps_previous_sampling():
+    a, b = make_sample(Fakes(7), "ide"), make_sample(Fakes(7), "ide", split="all")
+    assert a.text == b.text and a.templates == b.templates
+
+
+def test_db_pass_counts_as_secret_keyword():
+    text = "DB_PASS=summer2024!"
+    s = text.index("summer")
+    assert extract(text, s, len(text))[FEATURE_NAMES.index("dist_secret_kw")] < 5
+
+
+def test_ocr_noise_preserves_length_so_labels_stay_aligned():
+    text = "비밀번호는 summer2024! 이고 연락처는 010-5555-0199 입니다" * 5
+    noisy = ocr_noise(text, rate=0.3, seed=1)
+    assert len(noisy) == len(text) and noisy != text
+
+
+def test_labels_transfer_onto_noisy_ocr_text():
+    src = "DB_PASS=summer2024!\n담당 홍길동"
+    ocr = "DB_PASS=summer2O24!\n담당 홍길동"
+    s = src.index("summer")
+    assert transfer_spans(src, [(s, s + 11, "password")], ocr) == ([(s, s + 11, "password")], 0)
+    assert transfer_spans(src, [(s, s + 11, "password")], "담당 홍길동")[1] == 1  # OCR이 통째로 놓침
+
+
+def test_union_marks_both_and_masking_type_wins():
+    merged = merge_spans([Span(start=0, end=10, type="hash_or_id", confidence=0.9, source="rule"),
+                          Span(start=2, end=12, type="api_key", confidence=0.6, source="model")])
+    assert [(m.start, m.end, m.type, m.source) for m in merged] == [(0, 12, "api_key", "both")]
+
+
+def test_modes_and_stage1_hook():
+    text = "서버 비번 summer2024! 이야\ntrace 3f2b8c1e-9a4d-4e7b-8c21-7d4e5f6a8b90"
+    s = text.index("summer")
+    assert not [sp for sp in detect([text], mode="rules")]
+    fake_stage1 = lambda texts, preset: [[Span(block=0, start=s, end=s + 11, type="password", confidence=0.8,
+                                               source="model")]]
+    got = detect([text], mode="full", stage1=fake_stage1)
+    # full은 구조 기반 후보 생성기도 켜므로 "비번 X" 자리를 룰도 잡는다 → 모델과 합쳐져 source=both
+    assert [(sp.type, sp.source) for sp in got if sp.type == "password"] == [("password", "both")]
+    assert [sp.type for sp in detect([text], mode="rules+struct")] == ["password"]  # 강화판 룰은 혼자서도 잡는다
+    assert [sp.type for sp in got if sp.rule_id == "entropy"] == ["hash_or_id"]  # UUID는 마스킹 대상이 아니다
+
+
+def test_merge_keeps_model_coverage_beyond_a_precise_rule_span():
+    # 모델이 두 시크릿을 한 스팬으로 덮고, 룰이 앞쪽 하나만 정확히 잡은 경우 — 뒤쪽 커버리지가 사라지면 안 된다
+    text = "DB_PASS=abc12345 DATABASE_URL=postgres://u:p@h/db"
+    rule = Span(block=0, start=8, end=16, type="password", confidence=0.7, source="rule", rule_id="struct-assign")
+    model = Span(block=0, start=8, end=len(text), type="connection_string", confidence=0.9, source="model")
+    got = merge_spans([rule, model])
+    assert (got[0].start, got[0].end, got[0].type) == (8, 16, "password")   # 룰 경계 유지
+    assert got[1].start >= 16 and got[1].end == len(text) and got[1].source == "model"  # 나머지는 남는다
+
+
+def test_stage2_drops_private_key_without_pem_header():
+    from pixelclean.detect.filter import stage2
+    body = "QmFzZTY0IGxvb2tpbmcgbGluZSB0aGF0IGlzIG5vdCBhIGtleQ=="
+    model_span = Span(block=0, start=0, end=len(body), type="private_key", confidence=0.9, source="model")
+    assert [sp.type for sp in stage2(body, [model_span])] == ["hash_or_id"]            # 헤더 없음 → 보조 클래스
+    with_header = f"-----BEGIN RSA PRIVATE KEY-----\n{body}"
+    s = with_header.index(body)
+    kept = stage2(with_header, [model_span.model_copy(update={"start": s, "end": s + len(body)})])
+    assert [sp.type for sp in kept] == ["private_key"]                                 # 헤더 있음 → 유지
+
+
+def test_span_matching_80_percent_and_zero_leak():
+    c = Counts()
+    c.add([(0, 10, "password")], [(0, 8, "api_key")])      # 80% 덮음 → 누출 아님 (타입은 틀림)
+    c.add([(0, 10, "password")], [(0, 7, "password")])     # 70% → 미탐
+    c.add([(0, 10, "hash_or_id")], [(0, 10, "api_key")])   # 보조 클래스를 가리면 오탐
+    s = c.summary()
+    assert s["miss_rate"] == 0.5 and s["zero_leak_rate"] == pytest.approx(2 / 3)
+    assert s["fp_rate"] == pytest.approx(1 / 3) and s["fp_sources"] == {"hash_or_id": 1}
+    assert s["type_accuracy"] == 0.0
+
+
+def test_pixel_metrics_and_kappa():
+    assert box_iou((0, 0, 10, 10), (5, 0, 10, 10)) == pytest.approx(1 / 3)
+    assert box_coverage((0, 0, 10, 10), [(0, 0, 5, 10), (5, 0, 5, 10)]) == 1.0  # 라인별 박스 합집합
+    assert pixel_scores([(0, 0, 10, 10)], [(-2, -1, 14, 12)])["iou_ge_0.3"] == 1.0  # 과대 마스킹 허용
+    assert cohen_kappa(list("OOBBI"), list("OOBBI")) == 1.0
+    assert cohen_kappa(list("OOOO") + list("BBBB"), list("OOBB") + list("OOBB")) == 0.0

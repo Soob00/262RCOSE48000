@@ -1,0 +1,22 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+# 생성물: 합성 데이터·모델 가중치는 저장소에 넣지 않는다
+/data/
+/models/
+# 평가셋 이미지·외부 데이터셋 원본
+/datasets/
+/evalset/
+web/node_modules/
+web/dist/
+.env
+*.hwp
+
+# 계획서 원본·바이너리 문서는 저장소에 넣지 않는다
+*.pdf
+*.docx
+# 모델 가중치는 제외하되, 기본 Stage 2(LightGBM 4MB)는 팀원이 바로 돌릴 수 있게 포함
+!/models/
+/models/*
+!/models/stage2_lgbm.txt

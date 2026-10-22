@@ -1,0 +1,9 @@
+# 민감도 프리셋 → 단계별 임계값. 임계값의 유일한 출처(AI-A 소유). 코드에 숫자를 두지 않는다.
+# 현재 값은 초안이다 — 5주차에 미니 평가셋의 미탐–오탐 곡선으로 확정한다.
+#   stage1_entity_threshold : 문자별 1 - P(O)가 이 값 이상이면 후보 (낮을수록 recall 우선)
+#   stage2_genuine_threshold: P(genuine)이 이 값 이상이면 마스킹 유지 (낮을수록 recall 우선)
+default: balanced
+presets:
+  strict:   {stage1_entity_threshold: 0.20, stage2_genuine_threshold: 0.20}
+  balanced: {stage1_entity_threshold: 0.35, stage2_genuine_threshold: 0.40}
+  relaxed:  {stage1_entity_threshold: 0.50, stage2_genuine_threshold: 0.60}

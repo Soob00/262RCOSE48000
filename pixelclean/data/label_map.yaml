@@ -1,0 +1,95 @@
+# 데이터셋별 레이블 → 픽셀클린 15클래스. null = 학습에 쓰지 않고 버림(O 처리).
+# 매핑표에 없는 레이블이 나오면 to_char_bio.map_label이 에러를 낸다 — 조용한 누락 방지.
+#
+# 검증 상태:
+#   synth        : 코드와 동기화됨
+#   ai4privacy   : pii-masking-300k 공개 데이터 카드의 레이블 기준. 팀 로더의 "16개 사용 레이블"과 대조 필요
+#   kdpii, spy   : 원본 데이터 없이 논문·데이터 카드 기억에 의존해 작성 — 팀의 기존 로더 레이블 목록으로 반드시 교체·확인
+datasets:
+  synth:
+    api_key: api_key
+    token: token
+    password: password
+    connection_string: connection_string
+    private_key: private_key
+    phone: phone
+    email: email
+    name: name
+    address: address
+    rrn: rrn
+    account: account
+    card: card
+    employee_id: employee_id
+    placeholder: placeholder
+    hash_or_id: hash_or_id
+
+  ai4privacy:
+    GIVENNAME1: name
+    GIVENNAME2: name
+    LASTNAME1: name
+    LASTNAME2: name
+    LASTNAME3: name
+    TITLE: null
+    USERNAME: null
+    EMAIL: email
+    TEL: phone
+    PASS: password
+    SOCIALNUMBER: rrn
+    IDCARD: null
+    PASSPORT: null
+    DRIVERLICENSE: null
+    STREET: address
+    BUILDING: address
+    SECADDRESS: address
+    CITY: address
+    STATE: address
+    POSTCODE: address
+    COUNTRY: null
+    GEOCOORD: null
+    IP: null
+    DATE: null
+    TIME: null
+    BOD: null
+    SEX: null
+    CARDISSUER: null
+
+  kdpii:
+    PS_NAME: name
+    PS_NICKNAME: null
+    PS_ID: null
+    QT_MOBILE: phone
+    QT_PHONE: phone
+    QT_RESIDENT_NUMBER: rrn
+    QT_ALIEN_NUMBER: rrn
+    QT_PASSPORT_NUMBER: null
+    QT_DRIVER_NUMBER: null
+    QT_CARD_NUMBER: card
+    QT_ACCOUNT_NUMBER: account
+    QT_PLATE_NUMBER: null
+    QT_IP: null
+    QT_AGE: null
+    TMI_EMAIL: email
+    TMI_SITE: null
+    LC_ADDRESS: address
+    LCP_COUNTRY: null
+    OG_WORKPLACE: null
+    OG_DEPARTMENT: null
+    OGG_EDUCATION: null
+    OGG_CLUB: null
+    OGG_RELIGION: null
+    CV_POSITION: null
+    CV_MILITARY_CAMP: null
+    CV_SEX: null
+    DT_BIRTH: null
+    TM_BLOOD_TYPE: null
+    TMI_HEALTH: null
+    TMI_OCCUPATION: null
+
+  spy:
+    NAME: name
+    EMAIL: email
+    PHONE_NUM: phone
+    ADDRESS: address
+    USERNAME: null
+    ID_NUM: rrn
+    URL: null
