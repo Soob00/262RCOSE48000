@@ -29,7 +29,7 @@ python -m venv .venv
 .venv/Scripts/python -m pixelclean.eval.ablation --n 300 --noise 0.03 --split train   # 학습 템플릿 — 암기 정도 비교용
 PIXELCLEAN_MSR_DIR=<저장소 밖 MSR Data 폴더> .venv/Scripts/python -m pixelclean.eval.msr --split test   # 실제 텍스트 Stage 2 정밀도
 .venv/Scripts/python -m uvicorn pixelclean.server.app:app --port 8000   # 첫 실행 때 OCR 모델 자동 다운로드
-# 프론트는 저장소에 없다(2026-10-22) — docs/FRONTEND_REQUEST.md 명세로 담당자가 새로 만든다
+# 프론트는 frontend/ 에 담당자가 새로 만든다(docs/FRONTEND_REQUEST.md, 2026-10-22부터)
 .venv/Scripts/python scripts/demo.py --noise        # 터미널 시연: 룰 / 룰+구조 / 전체 비교 (OCR·서버 불필요)
 ```
 

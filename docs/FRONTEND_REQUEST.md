@@ -2,7 +2,7 @@
 
 작성: 2026-10-22 · 대상: 프론트 담당 · 같이 볼 것: [README.md](../README.md)(백엔드 실행법), [contracts.md](contracts.md)(API 계약)
 
-프론트는 이 저장소에 없다. **백엔드 API만 보고 새로 만든다.** 프레임워크는 자유(React/Vue/Svelte, 번들러 자유). 백엔드와는 HTTP로만 통신한다.
+프론트는 `frontend/` 폴더에 **백엔드 API만 보고 새로 만든다.** 프레임워크는 자유(React/Vue/Svelte, 번들러 자유). 백엔드와는 HTTP로만 통신한다.
 
 ## 1. 뭘 만드는 건가
 

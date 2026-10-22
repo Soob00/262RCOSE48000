@@ -3,6 +3,22 @@
 스크린샷 속 API 키·비밀번호·한국어 개인정보를 찾아 복원 불가능한 단색 박스로 가린다.
 
 **이 저장소를 처음 본다면 [docs/HANDOFF.md](docs/HANDOFF.md)부터 읽을 것.**
+
+## 폴더 구조와 담당
+
+| 경로 | 담당 | 내용 |
+| --- | --- | --- |
+| `pixelclean/detect/`, `pixelclean/data/`, `pixelclean/eval/`, `scripts/gpu_run.sh` | AI | 탐지 파이프라인(룰·구조 후보·판별기·문맥 모델), 합성 데이터, 평가 |
+| `pixelclean/server/`, `pixelclean/blocks/`, `pixelclean/ocr/`, `pixelclean/schema.py` | 백엔드 | FastAPI(`/detect`, `/meta`, `/health`), OCR 연결, 스팬 → 박스, 응답 스키마. 계약은 `docs/contracts.md` |
+| `frontend/` | 프론트 | 검수 UI. 비어 있음 — `docs/FRONTEND_REQUEST.md` 명세로 새로 만든다 |
+| `evalset/` | 데이터 | 실제 화면 평가셋(png + json). 내용은 git 제외, README만 |
+| `pixelclean/data/synth/templates.py` (+ `templates_team.py`) | 데이터 | 합성 화면 템플릿. 원본 리스트는 건드리지 말고 끝에만 추가 |
+| `docs/` | 전원 | HANDOFF(현황), contracts(계약), FRONTEND_REQUEST(프론트 요청), RELATED_WORK(논문) |
+| `models/stage2_lgbm.txt` | AI | 기본 판별기. 다른 모델 파일은 git 제외 |
+| `demo/` | 전원 | 시연용 합성 스크린샷(가짜 값) |
+| `tests/` | 각자 | 자기 영역 테스트. `pytest -q`가 항상 통과해야 한다 |
+
+서로 겹치는 지점: 백엔드 ↔ 프론트는 `docs/contracts.md`, 백엔드 ↔ AI는 `pixelclean/detect/pipeline.py::detect()`(순수 함수: 텍스트 블록 → 스팬).
 프론트 담당은 [docs/FRONTEND_REQUEST.md](docs/FRONTEND_REQUEST.md)(요청 순서·API 응답·라벨 JSON 형식), 전체 일정은 팀 계획 문서를 볼 것.
 
 ```
@@ -16,7 +32,7 @@ python -m venv .venv
 .venv\Scripts\python -m pip install -e ".[ocr,server,synth,dev]"
 .venv\Scripts\python -m pytest -q
 .venv\Scripts\python -m uvicorn pixelclean.server.app:app --port 8000   # 첫 실행 때 OCR 모델(ONNX) 자동 다운로드
-# 프론트는 저장소에 없다 — 담당자가 docs/FRONTEND_REQUEST.md 명세로 새로 만든다. 서버만 띄우면 /detect·/health가 동작
+# 프론트는 frontend/ 에 담당자가 docs/FRONTEND_REQUEST.md 명세로 새로 만든다. 서버만 띄우면 /detect·/health가 동작
 ```
 
 Stage 1 가중치가 없으면 서버는 룰(+엔트로피+Stage 2)만으로 동작한다. 학습 후 `PIXELCLEAN_STAGE1_MODEL=models/stage1`로 켠다.
