@@ -29,7 +29,7 @@ python -m venv .venv
 .venv/Scripts/python -m pixelclean.eval.ablation --n 300 --noise 0.03 --split train   # 학습 템플릿 — 암기 정도 비교용
 PIXELCLEAN_MSR_DIR=<저장소 밖 MSR Data 폴더> .venv/Scripts/python -m pixelclean.eval.msr --split test   # 실제 텍스트 Stage 2 정밀도
 .venv/Scripts/python -m uvicorn pixelclean.server.app:app --port 8000   # 첫 실행 때 OCR 모델 자동 다운로드
-cd web && npm install && npm run dev              # http://localhost:5173
+# 프론트는 저장소에 없다(2026-10-22) — docs/FRONTEND_REQUEST.md 명세로 담당자가 새로 만든다
 .venv/Scripts/python scripts/demo.py --noise        # 터미널 시연: 룰 / 룰+구조 / 전체 비교 (OCR·서버 불필요)
 ```
 
@@ -46,7 +46,7 @@ spans = detect(["DB_PASS=...\n담당자 010-0000-0000"], mode="rules+entropy")
 
 ## 3. 코드 지도
 
-파이썬 약 2,570줄 + 테스트 약 500줄 + 프론트엔드(React/TS, vitest 31개). 모듈별 담당은 아래와 같다.
+파이썬 약 2,570줄 + 테스트 약 500줄. 프론트엔드는 2026-10-22에 저장소에서 뺐다(담당자가 새로 만든다, 이전 버전은 `../pixelclean_web_backup_20261022`). 모듈별 담당은 아래와 같다.
 
 | 경로 | 역할 | 상태 |
 | --- | --- | --- |
@@ -65,7 +65,7 @@ spans = detect(["DB_PASS=...\n담당자 010-0000-0000"], mode="rules+entropy")
 | `pixelclean/data/synth/` | 템플릿 → HTML 렌더 → 열화 → OCR → 라벨 정렬 | 완료 |
 | `pixelclean/eval/` | 지표, 텍스트 ablation, 이미지 E2E | 완료 |
 | `pixelclean/server/app.py` | `/detect`, `/eval/batch`, `/health` | 계약 v1.1 미반영 |
-| `web/src/` | 검수 UI, 단색 마스킹, 내보내기 | 라벨링 모드 미구현 |
+| (프론트) | 검수 UI — 저장소 밖, 담당자 신규 작성. 명세 `docs/FRONTEND_REQUEST.md` | 0에서 시작 |
 
 **설계 원칙 하나만 기억하면 된다:** `detect()`는 OCR과 분리된 순수 함수다. 텍스트 블록을 받아 스팬을 돌려준다. 이미지도 파일도 건드리지 않는다. 덕분에 OCR 없이 단위 테스트가 된다. 이 경계를 깨지 말 것.
 
@@ -165,7 +165,7 @@ gitleaks 규칙에 없는 키 형식을 쓰기 때문이다. 엔트로피가 0.9
 - **첫 요청 5초**: 서버 예열이 `detect(["warmup"])`라 후보가 안 생겨 Stage 2(LightGBM)가 로드되지 않았다 → 가짜 토큰·비밀번호 텍스트로 예열.
   첫 요청 detect 5,036ms → 53ms. OCR은 1440×1200 기준 1.8~2.7초(CPU 8코어) — 2초 KPI의 병목은 여전히 OCR.
 - **시연**: `python scripts/demo.py [--noise]` — 텍스트 5개(터미널 .env, UI 표, 한국어 채팅, OCR로 깨진 키워드, curl 헤더)를
-  룰 / 룰+구조 / 전체 세 모드로 비교. 브라우저 시연은 `uvicorn` + `npm run dev`(HANDOFF §2), 합성 이미지는
+  룰 / 룰+구조 / 전체 세 모드로 비교. 브라우저 시연은 `uvicorn` + 백업 프론트(`../pixelclean_web_backup_20261022`에서 `npm run dev`), 합성 이미지는
   `data/synth/render.py`로 만들면 된다(가짜 값만).
 - **스팬 꼬리 넓히기**(`pipeline.py::extend_wrapped`): OCR이 긴 토큰 안의 `_`를 공백으로 읽어 JWT 서명 꼬리(`L9WXuHM G1cON`)가
   화면에 남았고, 줄바꿈된 접속 문자열의 둘째 줄(`306/app`)도 남았다(브라우저 시연에서 발견). 판별이 끝난 시크릿 스팬(20자 이상)만,

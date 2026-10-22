@@ -51,7 +51,7 @@
 .venv/Scripts/python -m pixelclean.eval.msr --split test       # MSR 2026 벤치마크 — PIXELCLEAN_MSR_DIR 필요(저장소 밖)
 .venv/Scripts/python -m pixelclean.detect.model.train --train data/synth_v1.jsonl   # Stage 1 (GPU 권장)
 .venv/Scripts/python -m uvicorn pixelclean.server.app:app --port 8000
-cd web && npm run dev                                           # http://localhost:5173, /api → :8000 프록시
+# 프론트는 저장소에 없음(2026-10-22) — 담당자가 docs/FRONTEND_REQUEST.md 명세로 새로 만든다. /api → :8000
 ```
 
 환경변수: `PIXELCLEAN_OCR`(auto|paddle|rapid), `PIXELCLEAN_STAGE1_MODEL`(모델 디렉터리), `PIXELCLEAN_STAGE2_MODEL`,
@@ -59,7 +59,7 @@ cd web && npm run dev                                           # http://localho
 `PIXELCLEAN_MSR_DIR`(MSR 2026 벤치마크 Data 폴더 — 실제 유출 값이 있어 저장소 밖에 두고 값은 출력하지 않는다),
 `PIXELCLEAN_STAGE2_CROSS`(Stage 2 cross-encoder 디렉터리 — 켜면 진위 판별을 LightGBM 대신 이 모델이 한다. MSR test F1 0.914).
 
-## 구조 (저장소 루트 = 이 폴더, Python 패키지 = `pixelclean/`, 프론트 = `web/`, 테스트 = `tests/`)
+## 구조 (저장소 루트 = 이 폴더, Python 패키지 = `pixelclean/`, 프론트 = 저장소 밖(담당자 신규 작성), 테스트 = `tests/`)
 
 - `schema.py` — 15클래스, `Block/Span/DetectResponse`. 블록 안 라인 경계는 `"\n"`이고 Stage 1 토크나이저에서만 `[NL]`이 된다.
 - `ocr/` — `engine.py`(인터페이스·전처리 결합), `rapid.py`(검증됨), `paddle.py`(미검증 — 설치 후 확인), `preprocess.py`

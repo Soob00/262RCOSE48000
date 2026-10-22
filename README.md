@@ -16,7 +16,7 @@ python -m venv .venv
 .venv\Scripts\python -m pip install -e ".[ocr,server,synth,dev]"
 .venv\Scripts\python -m pytest -q
 .venv\Scripts\python -m uvicorn pixelclean.server.app:app --port 8000   # 첫 실행 때 OCR 모델(ONNX) 자동 다운로드
-cd web; npm install; npm run dev                                         # http://localhost:5173
+# 프론트는 저장소에 없다 — 담당자가 docs/FRONTEND_REQUEST.md 명세로 새로 만든다. 서버만 띄우면 /detect·/health가 동작
 ```
 
 Stage 1 가중치가 없으면 서버는 룰(+엔트로피+Stage 2)만으로 동작한다. 학습 후 `PIXELCLEAN_STAGE1_MODEL=models/stage1`로 켠다.

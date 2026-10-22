@@ -1,25 +1,66 @@
-# 프론트 작업 요청서
+# 프론트 작업 요청서 — 0에서 시작
 
-작성: 2026-10-22 · 대상: 프론트 담당 · 같이 볼 것: [README.md](../README.md)(실행법), [contracts.md](contracts.md)(API 계약), [HANDOFF.md](HANDOFF.md)(현황)
+작성: 2026-10-22 · 대상: 프론트 담당 · 같이 볼 것: [README.md](../README.md)(백엔드 실행법), [contracts.md](contracts.md)(API 계약)
 
-## 지금 상태
+프론트는 이 저장소에 없다. **백엔드 API만 보고 새로 만든다.** 프레임워크는 자유(React/Vue/Svelte, 번들러 자유). 백엔드와는 HTTP로만 통신한다.
 
-- `web/`(React + Vite)에 **붙여넣기 → 박스 표시 → 켜고 끄기 → 단색 PNG 저장**까지 동작한다.
-- 실행: 터미널 1 `.venv/Scripts/python -m uvicorn pixelclean.server.app:app --port 8000`, 터미널 2 `cd web` → `npm run dev` → http://localhost:5173
-- 시연용 이미지: `demo/*.png` (전부 가짜 값).
-- 백엔드 `POST /detect` 응답(이미지 → 박스 목록). 박스 하나:
-  ```json
-  {"id": "", "span_id": "", "type": "token", "confidence": 0.95, "box": [x, y, w, h],
-   "source": "rule|model|both", "masked_by_default": true}
-  ```
-  `type`은 15개 중 하나. 시크릿 5종(`api_key`, `token`, `password`, `connection_string`, `private_key`)이 이번 학기 범위이고,
-  개인정보(`phone`, `email`, …)와 보조(`placeholder`, `hash_or_id`)도 내려온다. `id`·`span_id`는 지금 빈 문자열인데 백엔드가 곧 채운다.
+## 1. 뭘 만드는 건가
 
-## 해 줄 것 — 이 순서대로
+"스크린샷을 붙여넣으면 2초 안에 API 키·비밀번호를 찾아 **단색 박스로 가린 PNG**를 내려주는" 로컬 웹 화면. 사용자는 개발자이고, 가릴 것을 **검수(켜고 끄고, 직접 추가)**한 뒤 저장한다.
 
-### 1. 라벨 JSON 내보내기 버튼 (가장 급함, 이번 주)
+흐름: 이미지 입력 → `/detect` 호출 → 박스 표시 → 검수 → 단색 박스로 그려서 PNG 저장/복사.
 
-현재 화면의 박스들을 아래 형식으로 다운로드한다. **실제 화면 평가셋 100장이 이 버튼에 달려 있다.** 디자인보다 먼저.
+## 2. 백엔드 API (localhost:8000)
+
+실행은 README. 개발 중 프록시는 `/api` → `http://localhost:8000`.
+
+### `POST /detect` (multipart)
+
+| 필드 | 값 |
+| --- | --- |
+| `image` | PNG/JPEG/WebP 파일. 15MB·40M 픽셀 초과면 413 |
+| `preset` | `strict` / `balanced`(기본) / `relaxed` |
+| `mode` | `full`(기본). 나머지는 실험용 |
+
+응답:
+
+```json
+{
+  "model_version": "rules-only",
+  "boxes": [
+    {"id": "", "span_id": "", "type": "token", "confidence": 0.95,
+     "box": [x, y, w, h], "source": "rule", "masked_by_default": true}
+  ],
+  "latency_ms": {"ocr": 1800.0, "detect": 9.0, "total": 1810.0},
+  "image_size": [w, h]
+}
+```
+
+- `box`는 **원본 이미지 픽셀** 좌표. 화면에 축소해 보여 주면 비율을 곱해 그린다.
+- `type` 15개. 그룹으로 묶어 색을 달리 한다:
+  - 시크릿(이번 학기 범위, 빨강 계열): `api_key`, `token`, `password`, `connection_string`, `private_key`
+  - 개인정보(확장, 파랑 계열): `phone`, `email`, `name`, `address`, `rrn`, `account`, `card`, `employee_id`
+  - 보조(회색 점선, 기본 안 가림): `placeholder`, `hash_or_id`
+- `masked_by_default`가 초기 체크 상태. 사용자는 바꿀 수 있다.
+- `id`·`span_id`는 지금 빈 문자열. 백엔드가 채우면: **같은 `span_id` = 한 시크릿이 여러 줄로 쪼개진 것** → 하나처럼 켜고 끈다. 그 전까지는 박스마다 프론트가 id를 붙인다.
+- 한글 라벨·색은 일단 프론트에 하드코딩. 백엔드가 `GET /meta`를 만들면 거기서 받도록 바꾼다(타입 목록·라벨·색·프리셋·상한).
+
+### `GET /health` → `{"ok": true, "ocr": "...", "stage1": false}`
+
+## 3. 화면 기능 — 이 순서대로
+
+1. **입력**: 붙여넣기(Ctrl+V), 드래그 앤 드롭, 파일 선택. PNG/JPEG/WebP, 15MB 이하.
+2. **박스 표시**: 이미지 위에 타입별 색 테두리 + 라벨(한글) + 신뢰도. 오른쪽에 박스 목록(체크박스 = 가림 여부).
+3. **검수**: 클릭으로 켜고 끄기, 박스 삭제, 빈 곳 드래그로 박스 추가, 이동·크기 조절. "전부 가리기 / 전부 해제 / 기본값으로".
+4. **내보내기**: 켜진 박스를 **단색**으로 채운 PNG 다운로드 + 클립보드 복사. 단색 색은 몇 가지 중 선택.
+5. **라벨 JSON 내보내기** ← **평가셋 제작용, 디자인보다 먼저**. 형식은 4절.
+6. 프리셋 선택(strict/balanced/relaxed)하면 다시 `/detect`. 사용자가 직접 추가한 박스는 유지.
+7. 지연 표시: `latency_ms`와 브라우저 왕복 시간.
+8. 그다음 디자인.
+
+## 4. 라벨 JSON (평가셋 제작에 필요)
+
+실제 화면 평가셋 100장을 만들 때 이 화면으로 정답을 적는다. "라벨 JSON 내보내기" 버튼이 아래 형식을 다운로드한다. 상세는 [contracts.md 6절](contracts.md).
 
 ```json
 {
@@ -34,41 +75,20 @@
 }
 ```
 
-- 박스마다 `type` 드롭다운 + `text` 입력칸(주석자가 직접 타이핑). 서버가 준 타입을 기본값으로.
-- 화면 단위 입력: `screen_kind`(terminal / ide / devtools / error_page / chat / admin / other), `conditions`(dark / wrapped / occluded / recompressed, 다중 선택), `annotator`.
-- 원본 파일명을 기억했다가 `image.file`에 넣는다(서버에는 보내지 않아도 됨).
-- 최소 버전 = 내보내기만. 불러오기(JSON → 박스)는 그다음.
-- 형식 상세: [contracts.md 6절](contracts.md).
+- 박스마다 `type` 드롭다운 + `text` 입력칸(주석자가 타이핑). 서버가 준 타입이 기본값.
+- 화면 단위: `screen_kind`(terminal / ide / devtools / error_page / chat / admin / other), `conditions`(dark / wrapped / occluded / recompressed, 다중), `annotator`.
+- 원본 파일명을 기억해 `image.file`에 넣는다(서버에 안 보내도 됨).
+- 여러 박스를 선택해 "같은 스팬"으로 묶으면 같은 `span_id`.
+- 최소 버전 = 내보내기만. 불러오기는 그다음.
 
-### 2. 줄바꿈된 한 시크릿의 박스를 같이 켜고 끄기
+## 5. 반드시 지킬 것 (보안)
 
-긴 토큰은 줄마다 박스가 따로 온다. 백엔드가 `span_id`를 채우면, 같은 `span_id`인 박스는 하나처럼 토글·삭제. 목록에 "2줄" 같은 표시.
+- **마스킹은 단색 박스만.** 블러·모자이크·픽셀화 금지 — 복원 공격 대상이다.
+- **내보내기는 새 캔버스에 다시 그려서 인코딩.** 원본 파일 바이트를 재사용하면 잘린 영역·메타데이터가 남는다(aCropalypse).
+- 이미지·OCR 텍스트를 서버나 로컬 저장소에 남기는 기능을 만들지 않는다. 라벨 JSON은 가짜 값만 담으므로 저장해도 된다.
+- 실제 API 키·비밀번호로 테스트하지 않는다. 가짜 값: `python -c "from pixelclean.data.synth.fakes import Fakes; f=Fakes(); print(f.github_pat(), f.password())"`. 시연 이미지는 `demo/*.png`.
 
-### 3. 용어·색·기본값을 서버에서 받기
+## 6. 확인·질문
 
-`GET /meta`(백엔드 작업 중)에서 타입 목록·한글 라벨·색·프리셋·업로드 상한을 받아 `web/src/lib/boxes.ts`의 하드코딩을 대체. 실패하면 지금 값으로 폴백 + 경고 한 줄.
-
-### 4. 유형별 필터와 공급자 표시
-
-타입 체크박스로 "API 키만 보기 / 전체 끄기" 일괄 조작, "시크릿 5종만" 토글. 백엔드가 `rule_id`를 주면 "AWS", "GitHub" 같은 공급자 배지.
-
-### 5. 작은 것
-
-- 업로드 상한 25MB → 15MB(백엔드와 통일). `/meta`가 생기면 거기서 읽는다.
-- `web/src/types.ts`의 `MODES`에 `rules+struct` 추가.
-
-### 6. 그다음에 디자인
-
-시연 화면은 깔끔할수록 좋다. 단, 아래 둘은 보안 때문에 바꾸면 안 된다(이미 그렇게 돼 있으니 유지):
-
-- **마스킹은 단색 박스만.** 블러·모자이크 금지(복원 공격 대상).
-- **내보내기는 새 캔버스에 재인코딩.** 원본 파일 바이트 재사용 금지(잘린 영역·메타데이터가 남는다).
-
-## 하지 말 것
-
-- 이미지나 OCR 텍스트를 서버·로컬에 저장하는 기능.
-- 실제 API 키·비밀번호로 테스트. 가짜 값은 `python -c "from pixelclean.data.synth.fakes import Fakes; f=Fakes(); print(f.github_pat(), f.password())"`로 만든다.
-
-## 맞출 것
-
-백엔드 담당과 `span_id` · `/meta` · `rule_id` 필드 이름을 [contracts.md](contracts.md) 기준으로 맞춘다. 막히면 HANDOFF.md 2절(실행법)부터.
+- 필드 이름(`span_id`, `/meta`, `rule_id`)은 백엔드 담당과 [contracts.md](contracts.md) 기준으로 맞춘다.
+- 막히면 README(실행법) → HANDOFF.md 2절.

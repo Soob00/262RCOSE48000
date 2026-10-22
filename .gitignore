@@ -20,3 +20,6 @@ web/dist/
 !/models/
 /models/*
 !/models/stage2_lgbm.txt
+
+# 프론트는 담당자가 새로 만든다 (2026-10-22). 기존 web/은 ../pixelclean_web_backup_20261022 에 백업, 저장소에서는 제외
+/web/
