@@ -41,9 +41,11 @@ def adapt_ai4privacy(records: Iterable[dict], language: str = "English") -> Iter
 
 
 def adapt_kdpii(records: Iterable[dict]) -> Iterator[Example]:
-    """토큰 BIO 형태 가정: tokens + tags. 스팬 형태(entities)가 오면 그쪽을 쓴다."""
+    """Zenodo 원본: sentence + PII_set[{form, label, begin, end}] (end 미포함). tokens+tags·entities 형태도 받는다."""
     for r in records:
-        if "entities" in r:
+        if "PII_set" in r:
+            yield from_spans(r["sentence"], [(p["begin"], p["end"], p["label"]) for p in r["PII_set"]], "kdpii")
+        elif "entities" in r:
             yield from_spans(r["text"], [(e["start"], e["end"], e["label"]) for e in r["entities"]], "kdpii")
         else:
             yield from_token_bio(r["tokens"], r["tags"], "kdpii")
