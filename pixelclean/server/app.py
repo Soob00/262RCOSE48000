@@ -83,12 +83,14 @@ def analyze(image: np.ndarray, mode: Mode, preset: Preset) -> DetectResponse:
     # 무저장 원칙: 텍스트·좌표·이미지는 로그에 남기지 않는다
     log.info("detect mode=%s preset=%s types=%s n=%d ocr_ms=%.0f detect_ms=%.0f total_ms=%.0f", mode, preset,
              dict(Counter(b.type for b in boxes)), len(boxes), latency.ocr, latency.detect, latency.total)
-    return DetectResponse(boxes=boxes, latency_ms=latency, image_size=size)
+    from pixelclean.detect.filter import model_version
+    return DetectResponse(boxes=boxes, latency_ms=latency, image_size=size, model_version=model_version())
 
 
 @app.get("/health")
 def health() -> dict:
-    return {"ok": True, "ocr": state["ocr"].name, "stage1": bool(state["stage1"])}
+    from pixelclean.detect.filter import model_version
+    return {"ok": True, "ocr": state["ocr"].name, "stage1": bool(state["stage1"]), "model_version": model_version()}
 
 
 @app.post("/detect", response_model=DetectResponse)
