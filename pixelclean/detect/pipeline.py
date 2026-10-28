@@ -6,7 +6,8 @@ from typing import Callable, Optional, Sequence, Union
 
 from pixelclean.detect.filter import stage2
 from pixelclean.detect.rules import _CONN, _CONN_NO_AT, find_pem_across_blocks, stage0
-from pixelclean.detect.rules.structural import find_layout_candidates, find_neighbor_context_candidates, match_keyword
+from pixelclean.detect.rules.structural import (find_chat_lone_candidates, find_layout_candidates,
+                                               find_neighbor_context_candidates, match_keyword)
 from pixelclean.detect.rules.wrap import wrap_piece_ok
 from pixelclean.schema import AUX_TYPES, SECRET_TYPES, Block, Mode, Preset, Span, TextLine
 
@@ -97,7 +98,8 @@ def detect(blocks: Sequence[Union[Block, str]], mode: Mode = "full", preset: Pre
     geometric = bool(blocks) and all(isinstance(b, Block) for b in blocks)
     # 2차원 자리(위·왼쪽 라벨, 표 열)는 라인 좌표가 있어야 한다 — 문자열만 들어오면 건너뛴다
     if use_struct and geometric:
-        cross_block += find_layout_candidates(blocks) + find_neighbor_context_candidates(blocks)
+        cross_block += (find_layout_candidates(blocks) + find_neighbor_context_candidates(blocks)
+                        + find_chat_lone_candidates(blocks))
     result: list[Span] = []
     for i, text in enumerate(texts):
         # Stage 0과 Stage 1 중 하나만 잡아도 후보 (미탐 최소화)

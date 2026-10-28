@@ -126,3 +126,44 @@ def test_terminal_table_header_column_across_blocks():
     lines = [L("| id | username  password", 0, 0), L("| 1 | report", 0, 0.6), L(a, 17, 0.6),
              L("| 2 | admin", 0, 1.2), L(b, 17, 1.2)]
     assert masked(lines, a) and masked(lines, b)
+
+
+# ---- v3.7 ctx-chat: 대화 줄에서는 키워드 없이도 비밀번호 모양 값 (코드 줄에는 켜지지 않는다) ----
+
+def _chat_rule_ids(lines: list[TextLine]) -> list[str]:
+    blocks = merge_lines(lines)
+    return [blocks[sp.block].text[sp.start:sp.end] for sp in detect(blocks, mode="full") if sp.rule_id == "ctx-chat"]
+
+
+def test_chat_lone_value_bubble_without_keyword():
+    pw = f.password() + "!"
+    lines = [L("오늘 배포 몇 시에 해요?", 0, 0), L(pw, 30, 1), L("네 알겠습니다 감사합니다", 0, 2)]
+    assert masked(lines, pw)
+
+
+def test_chat_sentence_with_glued_value_without_keyword():
+    pw = f.password() + "#"
+    lines = [L(f"이거 {pw}로 들어가면 돼요", 0, 0)]
+    assert masked(lines, pw)
+
+
+def test_code_lone_tokens_are_not_chat():
+    lines = [L("def load():", 0, 0), L("load_pt2", 4, 1), L("0xFBF0", 4, 2), L("us-east-1a", 4, 3), L("return x", 4, 4)]
+    assert _chat_rule_ids(lines) == []
+
+
+def test_korean_code_comment_does_not_make_chat():
+    # `#`로 시작하는 한글 주석은 대화 문장이 아니다 → 옆 줄의 리전 이름을 비밀번호로 올리지 않는다
+    lines = [L("# 배포 리전 목록", 0, 0), L("us-east-1a", 0, 1), L("# 백업 리전", 0, 2)]
+    assert _chat_rule_ids(lines) == []
+
+
+def test_korean_sentence_ids_and_emails_are_not_passwords():
+    lines = [L("제 메일은 noir456@naver.com 이에요", 0, 0), L("키는 167cm 정도예요", 0, 1), L("아이디 silverlining 입니다", 0, 2)]
+    assert _chat_rule_ids(lines) == []
+
+
+def test_chat_rule_ignores_glued_punctuation_and_hash_prefix():
+    # OCR이 문장 끝 '?'를 다음 단어에 붙여 읽은 커밋 해시·아이디, 한글에 붙은 해시 접두어는 비밀번호가 아니다 (v2 dev 오탐)
+    lines = [L("이 커밋 맞죠?64cb6ae9-d", 0, 0), L("우리 동아리 공용 아이디 알지?serenity73으로 들어와", 0, 1), L("배포sha256:d", 0, 2)]
+    assert _chat_rule_ids(lines) == []

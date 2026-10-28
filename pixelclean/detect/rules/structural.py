@@ -16,6 +16,8 @@
   layout-pipe                                 터미널 `|` 표에서 머리글이 키워드인 열
   layout-colx                                 머리글 줄의 키워드 단어 x 구간 → 아래 줄들의 같은 x 값 (OCR이 열마다 블록을 나눈 표)
   ctx-neighbor                                바로 위 이웃 블록(앞 말풍선)에 사람이 쓴 비밀번호 언급이 있고 이 블록엔 뚜렷한 비밀번호 모양 값
+  ctx-chat (v3.7)                             대화 줄이면 키워드 없이도 뚜렷한 비밀번호 모양 값: 한글 문장 줄의 단어,
+                                              또는 단어 하나뿐인 줄인데 바로 위·아래 줄이 한글 문장(말풍선). 코드 줄에는 켜지지 않는다
 
 키워드는 OCR이 글자를 틀려도 잡히게 **편집거리 1~2 퍼지 매칭**(OCR 혼동 쌍은 거리 0)으로 찾는다. 많이 뽑는 게 일이고,
 가짜를 거르는 건 Stage 2 몫이다(합집합 원칙: 셋 중 하나만 잡아도 후보).
@@ -822,6 +824,74 @@ def _hangul_glued_pw(v: str) -> bool:
         return False   # 한글에 붙은 커밋 해시 `배포10a9e81c` (v3.6)
     return (_strong_pw(v) or (_pw_shape(v) and not _codeish(v) and sum(c.isdigit() for c in v) >= 2
                               and sum(c.isalpha() for c in v) >= 3 and len(v) >= 8))
+
+
+_CODE_MARK = re.compile(r"[=;{}()\[\]<>]|^\s*(?:#|//|/\*|\*|\$\s|>>>|\.\.\.)|::|->|=>")
+_URLISH = re.compile(r"(?i)^[a-z][a-z0-9+.\-]*://|^www\.|@[a-z0-9-]+\.[a-z]{2,}|/|\\")
+_CHAT_TOKEN = re.compile(r"[^\s\"'`()\[\]{}<>,;가-힣ㄱ-ㅎㅏ-ㅣ]{6,64}")
+
+
+def _ko_sentence(s: str) -> bool:
+    """사람이 쓴 한글 문장 줄: 한글 2자 이상, 코드 기호 없음."""
+    return len(_HANGUL.findall(s)) >= 2 and not _CODE_MARK.search(s)
+
+
+_HASH_PREFIX = re.compile(r"(?i)^(?:sha\d*|md5|h1|hl|blake2?b?|sha512-)[:\-]")
+
+
+def _chat_pw(v: str) -> bool:
+    v = v.rstrip(".,:!?~")  # 문장 끝 부호는 떼고 본다 (값 자체의 !·? 는 _strong_pw가 다시 본다)
+    return len(v) >= 6 and _strong_pw(v) and not _URLISH.search(v) and not _HASH_PREFIX.search(v)
+
+
+def find_chat_lone_candidates(blocks: Sequence) -> list[Span]:
+    """v3.7 (2026-10-28): 대화 줄에서는 키워드 없이도 비밀번호 모양 값을 후보로 올린다.
+
+    - 한글 문장 줄(`비번 바뀜 summer940!!이야`)의 비밀번호 모양 단어
+    - 단어 하나뿐인 줄(값만 보낸 말풍선 `summer940!!`)인데 바로 위나 아래 줄이 한글 문장
+    코드·설정 줄에는 켜지지 않는다: 코드에는 `load_pt2`·`0xFBF0` 같은 비밀번호 모양 토큰이 흔해서(오픈소스 3만 줄에서
+    1,000줄당 45개), 주변이 한글 대화일 때만 쓴다. 측정(텍스트): KDPII 대화 4,891문장 오탐 1, 오픈소스 약 700만 줄 오탐 0.
+    블록이 아니라 줄 단위로 위·아래를 본다 — OCR이 같은 쪽 말풍선 여러 개를 한 블록으로 묶을 수 있다.
+    """
+    rows = []   # (block, line, offset in block text)
+    for bi, b in enumerate(blocks):
+        for ln, off in zip(b.lines, b.line_offsets()):
+            rows.append((bi, ln, off))
+    spans: list[Span] = []
+    for bi, ln, off in rows:
+        text = ln.text
+        x, y, w, h = ln.box
+        if _ko_sentence(text):
+            ok = True
+        elif len(text.split()) == 1:
+            ok = False
+            for d in (-1, 1):   # 가장 가까운 위 줄·아래 줄 (세로 3줄 높이 안, 가로로 너무 먼 다른 창은 제외)
+                near = None
+                for bj, other, _ in rows:
+                    ox, oy, ow, oh = other.box
+                    gap = (y - (oy + oh)) if d < 0 else (oy - (y + h))
+                    hgap = max(ox - (x + w), x - (ox + ow), 0)
+                    if other is ln or gap < -0.3 * h or gap > 3 * max(h, oh) or hgap > 25 * h:
+                        continue
+                    if near is None or gap < near[0]:
+                        near = (gap, other)
+                if near and _ko_sentence(near[1].text):
+                    ok = True
+                    break
+        else:
+            ok = False
+        if not ok:
+            continue
+        for m in _CHAT_TOKEN.finditer(text):
+            # OCR이 앞 문장 끝 부호를 붙여 읽는다(`맞죠?64cb6ae9-d`, `알지?serenity73`) → 앞의 ? . , ~ 는 떼고 본다.
+            # 끝의 !·?는 비밀번호일 수 있어 가리는 범위에 남기고, 문장 마침표·쉼표만 뗀다
+            lead = len(m.group()) - len(m.group().lstrip("?.,~"))
+            v = m.group()[lead:].rstrip(".,")
+            if _chat_pw(v):
+                s = off + m.start() + lead
+                spans.append(Span(block=bi, start=s, end=s + len(v), type="password",
+                                  confidence=0.6, source="rule", rule_id="ctx-chat"))
+    return spans
 
 
 def find_neighbor_context_candidates(blocks: Sequence) -> list[Span]:

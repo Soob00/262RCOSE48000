@@ -25,7 +25,7 @@ _PLACEHOLDER_PII = re.compile(
     r"|^0{6}-?0{7}$|^1234[-\s]?5678[-\s]?9012[-\s]?3456$", re.I)
 
 # 판별기가 볼 수 없는 증거로 잡힌 후보는 "예시 값인지"만 본다(공급자 규칙과 같은 면제 경로).
-#  - layout-*·ctx-neighbor: 근거(위 라벨·열 머리글·앞 말풍선)가 블록 밖에 있다. 판별기는 같은 줄 앞 64자만 본다.
+#  - layout-*·ctx-neighbor·ctx-chat: 근거(위 라벨·열 머리글·앞 말풍선·주변 대화 줄)가 블록 밖에 있다. 판별기는 같은 줄 앞 64자만 본다.
 #  - 비밀번호 전용 자리(flag·pair·pgpass·sql·korean·space)의 password: 판별기 학습 데이터에 이 자리가 거의 없어 해시로 뒤집었다.
 #    값이 비밀번호 모양일 때만 면제한다(무시크릿 텍스트에서 URL 경로가 면제로 통과하던 문제, 2026-10-25).
 _PW_SLOTS = ("struct-flag", "struct-pair", "struct-pgpass", "struct-sql", "struct-korean", "struct-space", "struct-url",
@@ -85,7 +85,7 @@ def _symbol_secret(sp: Span, cand: str) -> bool:
 def _exempt_slot(sp: Span, cand: str) -> bool:
     from pixelclean.detect.rules.structural import _pw_shape
     rid = sp.rule_id or ""
-    if rid.startswith("layout-") or rid == "ctx-neighbor":
+    if rid.startswith("layout-") or rid in ("ctx-neighbor", "ctx-chat"):
         return True
     return rid in _PW_SLOTS and sp.type == "password" and _pw_shape(cand)
 
