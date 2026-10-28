@@ -9,6 +9,9 @@ from pixelclean.detect.rules.korean import find_korean_identifiers
 from pixelclean.detect.rules.structural import find_structural_candidates
 from pixelclean.schema import Span
 
+# 후보 생성 규칙·줄바꿈 잇기·판별 보정의 버전. 응답·로그의 model_version 앞에 붙는다(판별기 가중치와 따로 바뀐다)
+RULES_VERSION = "rules-v3.6"
+
 # OCR은 "-----"를 "-"나 "—"로 줄여 읽는다. 대시 개수에 관대하게 잡는다.
 _DASH = r"[-–—_~]+"
 _PEM_BEGIN = re.compile(rf"{_DASH}\s*BEG[I1l]N[ A-Z0-9]*PR[I1l]VATE\s*KEY(?:\s*BLOCK)?\s*{_DASH}")
@@ -16,10 +19,52 @@ _PEM_END = re.compile(rf"{_DASH}\s*END[ A-Z0-9]*PR[I1l]VATE\s*KEY(?:\s*BLOCK)?\s
 _PEM = re.compile(rf"{_PEM_BEGIN.pattern}.*?(?:{_PEM_END.pattern}|\Z)", re.S)
 # 스킴·구분자에 OCR 혼동을 허용한다: o↔0, l↔1↔I, s↔5, ://가 ;// 또는 :/ 로 읽히는 경우. 홀드아웃 미탐 13~15건이 전부
 # "노이즈 3%가 scheme://를 깨서 정규식 실패"였다(ablation의 connection_string/other). 사용자명·비밀번호·호스트 구조는 그대로 요구한다.
+# 2026-10-27 이미지 변형(축소·재압축) 강건성 분석에서 추가: `\b` 대신 ASCII 경계(한글 바로 뒤 `쪽은amqp:/`에서 \b가 실패),
+# `mysq://`(l 탈락), 비밀번호 안 OCR 공백(`hello_517 !! @cache`: 기호로 시작하는 짧은 조각만), `@` 앞뒤 공백.
 _CONN = re.compile(
-    r"\b(?:p[o0]stgres(?:q[l1I])?|mysq[l1I]|mariadb|m[o0]ng[o0]db(?:\+srv)?|redis{1,2}|redi[s5]{1,2}|amqp[s5]?|m[s5]{2}q[l1I]|"
-    r"[s5]q[l1I]server|jdbc:[a-z0-9]+)"
-    r"[:;]/{1,2}[^\s:;/@\"']+[:;][^\s@\"']+@[^\s\"'<>]+", re.I)
+    r"(?<![A-Za-z0-9])(?:p[o0]stgres(?:q[l1I]?)?|p[o0]stgre|mysq[l1I]?|mariadb|m[o0]ng[o0]db(?:\+ ?s ?rv)?|redis{1,2}|redi[s5]{1,2}|"
+    r"am[qg]p[s5]?|m[s5]{2}q[l1I]|[s5]q[l1I]server|jdbc:[a-z0-9]+)"
+    # 사용자명 뒤 OCR 공백(`skinnerpeter :Master…`), 비밀번호 속 공백 뒤 숫자 조각(`Korea 462!l@…`)도 허용 (2026-10-28)
+    # 비밀번호 속 '@'(`seoul@229*@prod-db…`): 비밀번호 칸은 '@'까지 먹고 되돌아가 마지막 '@'에서 호스트를 시작한다
+    r"[:;]/{1,2}[^\s:;/@\"']+\s?[:;][^\s\"']+(?: [^\sA-Za-z@\"'][^\s\"']{0,8})*\s?@\s?[^\s\"'<>@]+"
+    # OCR이 호스트의 '.' 뒤에 공백을 넣는다(`@db. internal:5432/app`, 실화면 dev 2건) — 점 뒤 공백 + 호스트 조각만 잇는다
+    r"(?:(?<=\.)\s(?=[a-z][a-z0-9-]*[.:/])[^\s\"'<>]+)?", re.I)
+
+
+# 공급자 접두어 키에서 OCR이 구분자 `_`·`-`를 공백·점·엔대시로 읽은 경우(`sk_live Payj…`, `ghp.Ime5…`, `xoxb 6820…`).
+# gitleaks 정규식은 정확한 구분자를 요구해서 전부 놓친다(실화면 dev 축소·재압축 변형에서 발견, 2026-10-27).
+# 접두어 + 본문 길이 조건은 그대로 요구한다 — 구분자만 관대하게 본다.
+_SEP = r"[_.\- ]{1,2}\s?"   # 구분자 1~2글자(OCR이 `--`로 두 번 읽음) + 공백·줄바꿈 하나(말풍선에서 꼬리가 다음 줄로)
+_PROVIDER_OCR = [
+    (re.compile(rf"(?<![A-Za-z0-9])(?:sk|rk|pk){_SEP}(?:live|test){_SEP}(?:[A-Za-z0-9]\n?){{16,99}}(?<!\n)"), "api_key"),
+    (re.compile(rf"(?<![A-Za-z0-9])gh[pousr]{_SEP}[A-Za-z0-9]{{30,40}}(?![A-Za-z0-9])"), "token"),
+    (re.compile(rf"(?<![A-Za-z0-9])github{_SEP}pat{_SEP}[A-Za-z0-9_]{{20,90}}"), "token"),
+    (re.compile(rf"(?<![A-Za-z0-9])glpat{_SEP}[A-Za-z0-9_\-]{{20}}"), "token"),
+    (re.compile(rf"(?<![A-Za-z0-9])xox[abposr]{_SEP}\d{{8,13}}{_SEP}\d{{8,13}}{_SEP}[A-Za-z0-9]{{16,32}}"), "token"),
+    (re.compile(rf"(?<![A-Za-z0-9])npm{_SEP}[A-Za-z0-9]{{36}}"), "api_key"),
+    (re.compile(rf"(?<![A-Za-z0-9])sk{_SEP}(?:proj|ant|svcacct){_SEP}[A-Za-z0-9_\-]{{20,}}"), "api_key"),
+    # SendGrid `SG.<22>.<43>` — OCR이 점 뒤에 공백을 넣는다(v2 dev terminal_135). 두 조각 길이는 그대로 요구
+    (re.compile(r"(?<![A-Za-z0-9])SG\. ?[A-Za-z0-9_\-]{20,24}\. ?[A-Za-z0-9_\-]{40,46}(?![A-Za-z0-9_\-])"), "api_key"),
+]
+# 길이가 고정된 키 안에 OCR 공백이 하나 끼면(`AIzaADhbr _5ysmP2…`) 정규식이 둘로 쪼갠다 — 공백을 뺀 본문 길이가 정확할 때만 (v3.5)
+_SPLIT_FIXED = [(re.compile(r"(?<![A-Za-z0-9])AIza([\w\-]{1,34}) ([\w\-]{1,34})(?![\w\-])"), 35, "api_key"),
+                (re.compile(r"(?<![A-Za-z0-9])gh[pousr]_([A-Za-z0-9]{1,35}) ([A-Za-z0-9]{1,35})(?![A-Za-z0-9])"), 36, "token")]
+
+
+def find_provider_ocr(text: str, block: int = 0) -> list[Span]:
+    from pixelclean.detect.rules.wrap import wrap_trim
+    spans = []
+    for rx, typ in _PROVIDER_OCR:
+        for m in rx.finditer(text):
+            e = wrap_trim(text, m.start(), m.end()) if "\n" in m.group() else m.end()   # 다음 줄 단어·줄 번호는 꼬리가 아니다
+            spans.append(Span(block=block, start=m.start(), end=e, type=typ, confidence=0.95, source="rule",
+                              rule_id="provider-ocr"))
+    for rx, n, typ in _SPLIT_FIXED:
+        for m in rx.finditer(text):
+            if len(m.group(1)) + len(m.group(2)) == n:
+                spans.append(Span(block=block, start=m.start(), end=m.end(), type=typ, confidence=0.95, source="rule",
+                                  rule_id="provider-ocr"))
+    return spans
 
 
 def pem_ranges(text: str) -> list[tuple[int, int]]:
@@ -27,12 +72,43 @@ def pem_ranges(text: str) -> list[tuple[int, int]]:
     return [(m.start(), m.end()) for m in _PEM.finditer(text)]
 
 
+def _pem_body(text: str, m: re.Match) -> tuple[int, int]:
+    """PEM 매치에서 BEGIN·END 머리줄을 뺀 본문 구간. 머리줄에는 비밀이 없고, 실화면 정답 박스도 본문 줄만 덮는다
+    (머리줄 박스가 오탐 박스로 세어졌다 — dev ide_032·033)."""
+    s = _PEM_BEGIN.match(text, m.start()).end()
+    while s < m.end() and text[s] in " \t\n":
+        s += 1
+    end = _PEM_END.search(text, s, m.end())
+    e = end.start() if end else m.end()
+    while e > s and text[e - 1] in " \t\n":
+        e -= 1
+    nl = text.rfind("\n", s, e)
+    if nl != -1 and re.fullmatch(r"\s*\d{1,4}\s*", text[nl + 1:e]):   # END 줄 앞의 IDE 줄 번호 `5 `
+        e = nl
+    return s, e
+
+
+# '@'를 OCR이 전부 'a'로 읽은 접속 문자열(`redis://sara83:summera1262#aprod-db.cluster.local:6379/app`): '@'가 없어 _CONN이
+# 실패한다. 사용자명:… 뒤에 점 있는 호스트와 포트가 이어지는 구조를 요구한다(`redis://host:6379`, `postgres://db.internal:5432`는 안 걸린다).
+_CONN_NO_AT = re.compile(
+    r"(?<![A-Za-z0-9])(?:p[o0]stgres(?:q[l1I]?)?|mysq[l1I]?|mariadb|m[o0]ng[o0]db(?:\+ ?s ?rv)?|redis{1,2}|amqp[s5]?|mssql)"
+    r"[:;]/{1,2}[^\s:;/@\"']+[:;][^\s/@\"':]{3,}?(?: [^\s/@\"':]{1,10}?){0,2}"   # OCR 공백 2개까지(`gksrmf_929 !! Q10.0.3.17`)
+    r"\.(?:[A-Za-z][\w.\-]*|\d{1,3}(?:\.\d{1,3}){1,2}):\d{2,5}(?:/[\w.\-]*)?", re.I)   # IP 호스트·비밀번호 속 OCR 공백 1개
+
+
 def find_structural(text: str, block: int = 0) -> list[Span]:
     """gitleaks가 부분만 잡는 다중 라인 PEM과 자격증명 포함 접속 문자열을 통째로 잡는다."""
-    spans = [Span(block=block, start=m.start(), end=m.end(), type="private_key",
-                  confidence=0.97, source="rule", rule_id="pem-block") for m in _PEM.finditer(text)]
+    spans = []
+    for m in _PEM.finditer(text):
+        s, e = _pem_body(text, m)
+        if e > s:
+            spans.append(Span(block=block, start=s, end=e, type="private_key", confidence=0.97, source="rule",
+                              rule_id="pem-block"))
     spans += [Span(block=block, start=m.start(), end=m.end(), type="connection_string",
                    confidence=0.9, source="rule", rule_id="conn-string") for m in _CONN.finditer(text)]
+    spans += [Span(block=block, start=m.start(), end=m.end(), type="connection_string", confidence=0.9, source="rule",
+                   rule_id="conn-string") for m in _CONN_NO_AT.finditer(text)
+              if not any(min(m.end(), q.end) > max(m.start(), q.start) for q in spans)]
     return spans
 
 
@@ -47,18 +123,42 @@ def find_pem_across_blocks(texts: list[str]) -> list[Span]:
                 opened_at = i
             continue  # BEGIN이 있는 블록 자체는 find_structural이 \Z까지 잡는다
         end = _PEM_END.search(text)
-        stop = end.end() if end else len(text)
-        if stop:
-            spans.append(Span(block=i, start=0, end=stop, type="private_key", confidence=0.9,
-                              source="rule", rule_id="pem-block"))
+        stop = end.start() if end else len(text)
+        # 본문처럼 생긴 줄만 가린다. 읽기 순서로 BEGIN과 END 사이에 끼어든 사이드바(파일 이름)·줄 번호 칸을 통째로
+        # 가리던 문제(실화면 dev ide_033: `server.key`·`.gitignore`·`Dockerfile`·`1`이 개인 키로 가려짐)
+        pos = 0
+        for line in text[:stop].split("\n"):
+            if _pem_body_line(line):
+                a = pos + len(line) - len(line.lstrip())
+                spans.append(Span(block=i, start=a, end=pos + len(line.rstrip()), type="private_key", confidence=0.9,
+                                  source="rule", rule_id="pem-block"))
+            pos += len(line) + 1
         if end or i - opened_at >= 8:  # 푸터를 못 찾아도 무한정 번지지 않게
             opened_at = None
     return spans
 
 
+def _pem_body_line(line: str) -> bool:
+    """base64 본문 줄: 공백 3개 이하(OCR 삽입), base64 문자 비율 0.9 이상, 16자 이상, 문자 종류 2개 이상."""
+    t = line.strip()
+    compact = t.replace(" ", "")
+    if len(compact) < 16 or t.count(" ") > 3:
+        return False
+    if sum(c.isalnum() or c in "+/=" for c in compact) / len(compact) < 0.9:
+        return False
+    return sum(bool(f(compact)) for f in (lambda x: any(c.islower() for c in x), lambda x: any(c.isupper() for c in x),
+                                          lambda x: any(c.isdigit() for c in x))) >= 2
+
+
 def stage0(text: str, block: int = 0, use_entropy: bool = False, use_struct: bool = False) -> list[Span]:
     """use_struct: 구조 기반 후보 생성기(강화판). 충실판 베이스라인 행에는 섞지 않는다."""
-    spans = find_gitleaks(text, block) + find_structural(text, block) + find_korean_identifiers(text, block)
+    structural = find_structural(text, block)
+    pem = [sp for sp in structural if sp.rule_id == "pem-block"]
+    # gitleaks private-key 규칙은 머리줄까지 잡는다 — PEM 규칙(본문만)이 같은 키를 잡았으면 버린다. 안 그러면 병합 뒤 머리줄·꼬리줄
+    # 조각이 따로 살아남아 가려진다(합성 ablation 개인 키 오탐 72 = PEM 36개 × 2, 2026-10-27)
+    gl = [sp for sp in find_gitleaks(text, block)
+          if not (sp.type == "private_key" and any(min(sp.end, q.end) > max(sp.start, q.start) for q in pem))]
+    spans = gl + structural + find_provider_ocr(text, block) + find_korean_identifiers(text, block)
     if use_entropy:
         spans += find_high_entropy(text, block)
     if use_struct:

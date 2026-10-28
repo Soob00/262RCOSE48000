@@ -13,6 +13,7 @@ except ModuleNotFoundError:  # Python 3.10
     import tomli as tomllib
 
 from pixelclean.detect.rules.entropy import shannon_entropy
+from pixelclean.detect.rules.wrap import wrap_trim as _wrap_trim
 from pixelclean.schema import NL, Span
 
 DEFAULT_TOML = Path(__file__).with_name("gitleaks.toml")
@@ -166,7 +167,9 @@ def find_gitleaks(text: str, block: int = 0, ruleset: RuleSet | None = None) -> 
             os_, oe = index[s], index[e - 1] + 1
             # 라인을 실제로 가로지른 매치만 추가. generic 규칙은 형식 제약이 없어 다음 줄의 무관한 단어까지 삼킨다 → 제외
             if NL in text[os_:oe] and rule.id != "generic-api-key":
-                found.setdefault((os_, oe), rule)
+                oe = _wrap_trim(text, os_, oe)
+                if NL in text[os_:oe]:
+                    found.setdefault((os_, oe), rule)
     spans = []
     for (s, e), rule in found.items():
         typ = rule.type

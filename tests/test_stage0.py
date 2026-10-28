@@ -65,14 +65,20 @@ def test_pem_block_tolerates_ocr_dashes():
     lines = f.private_key_lines()
     ocr_like = "\n".join(["-BEGIN RSA PRIVATE KEY-", *lines[1:-1], "—END RSA PRIVATE KEY—"])
     sp = next(sp for sp in stage0(ocr_like) if sp.type == "private_key")
-    assert (sp.start, sp.end) == (0, len(ocr_like))
+    # 본문만 가린다 — BEGIN·END 머리줄에는 비밀이 없다(2026-10-27, 실화면 정답 박스와 맞춤)
+    body = "\n".join(lines[1:-1])
+    assert (sp.start, sp.end) == (ocr_like.index(body), ocr_like.index(body) + len(body))
 
 
 def test_pem_split_into_separate_blocks():
     lines = f.private_key_lines()
-    blocks = ["$ cat id_rsa", "-BEGIN PRIVATE KEY-", "\n".join(lines[1:-1]), "-END PRIVATE KEY-", "$ ls"]
-    assert [(sp.block, sp.start, sp.end) for sp in find_pem_across_blocks(blocks)] == [
-        (2, 0, len(blocks[2])), (3, 0, len(blocks[3]))]
+    blocks = ["$ cat id_rsa", "-BEGIN PRIVATE KEY-", "\n".join(lines[1:-1]), "server.key", "-END PRIVATE KEY-", "$ ls"]
+    # 본문 줄만, 줄마다. 사이에 끼어든 사이드바 파일 이름(`server.key`)과 END 머리줄은 가리지 않는다
+    spans = [(sp.block, sp.start, sp.end) for sp in find_pem_across_blocks(blocks)]
+    offs = [0]
+    for line in lines[1:-2]:
+        offs.append(offs[-1] + len(line) + 1)
+    assert spans == [(2, o, o + len(line)) for o, line in zip(offs, lines[1:-1])]
 
 
 def test_rrn_checksum_is_soft():

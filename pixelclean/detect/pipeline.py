@@ -5,15 +5,45 @@ import re
 from typing import Callable, Optional, Sequence, Union
 
 from pixelclean.detect.filter import stage2
-from pixelclean.detect.rules import find_pem_across_blocks, stage0
-from pixelclean.schema import AUX_TYPES, SECRET_TYPES, Block, Mode, Preset, Span
+from pixelclean.detect.rules import _CONN, _CONN_NO_AT, find_pem_across_blocks, stage0
+from pixelclean.detect.rules.structural import find_layout_candidates, find_neighbor_context_candidates, match_keyword
+from pixelclean.detect.rules.wrap import wrap_piece_ok
+from pixelclean.schema import AUX_TYPES, SECRET_TYPES, Block, Mode, Preset, Span, TextLine
 
 # Stage 1 추론기 시그니처: (블록 텍스트 리스트, preset) → 블록별 스팬. 가중치가 없으면 None으로 두면 된다.
 Stage1Fn = Callable[[list[str], str], list[list[Span]]]
 
+# OCR이 ASCII 기호를 비슷한 유니코드로 읽는다(실화면 dev 실측: `-`→`–` 7회, `x`→`×`, `=`·따옴표→`“ ‘`). 정규식·키워드가
+# 전부 ASCII 기준이라 여기서 1글자 → 1글자로 되돌린다. 길이가 같아 스팬 오프셋·문자 박스는 그대로 유효하다.
+_OCR_CHARMAP = str.maketrans({"–": "-", "—": "-", "‐": "-", "‑": "-", "−": "-", "“": '"', "”": '"', "„": '"',
+                              "‘": "'", "’": "'", "‚": "'", "×": "x", "：": ":", "＝": "=", "｜": "|", "，": ",",
+                              "；": ";", "＠": "@", "／": "/",
+                              # 개발용 글꼴의 빗금 0을 `Ø`로 읽는다(JWT `MDAwMHØ` — v2 dev browser_025). 입력란 옆 체크 아이콘
+                              # `√ ✓ ✔`이 값 바로 뒤에 붙어 줄 끝 판정을 깼다(v2 browser_126) → 공백 (2026-10-28)
+                              "Ø": "0", "√": " ", "✓": " ", "✔": " "})
+
+
+def normalize_ocr_text(text: str) -> str:
+    return text.translate(_OCR_CHARMAP)
+
+
+def _normalize_block(b: Union[Block, str]) -> Union[Block, str]:
+    if isinstance(b, str):
+        return normalize_ocr_text(b)
+    if not any(normalize_ocr_text(ln.text) != ln.text for ln in b.lines):
+        return b
+    return Block(lines=[TextLine(text=normalize_ocr_text(ln.text), box=ln.box, char_boxes=ln.char_boxes,
+                                 confidence=ln.confidence) for ln in b.lines])
+
 
 def _precise_rule(s: Span) -> bool:
     return s.source == "rule" and s.rule_id not in (None, "entropy", "generic-api-key")
+
+
+def _format_rule(s: Span) -> bool:
+    """값의 형식 자체가 증거인 규칙(gitleaks 공급자·OCR 관용 공급자·접속 문자열·PEM) — 자리(struct·layout)·엔트로피·줄바꿈 잇기와 구분."""
+    rid = s.rule_id or ""
+    return _precise_rule(s) and not rid.startswith(("struct-", "layout-", "ctx-", "wrap-", "conn-wrap"))
 
 
 def merge_spans(spans: list[Span]) -> list[Span]:
@@ -25,9 +55,10 @@ def merge_spans(spans: list[Span]) -> list[Span]:
         if last is None or sp.start >= last.end:
             merged.append(sp)
             continue
-        # 마스킹 대상 클래스가 보조 클래스를 이기고, 형식이 고정된 룰(공급자·PEM·접속 문자열)이 모델을 이기고,
-        # 같은 급이면 신뢰도 높은 쪽의 타입을 따른다
-        key = lambda s: (s.type not in AUX_TYPES, _precise_rule(s), s.confidence)
+        # 마스킹 대상 클래스가 보조 클래스를 이기고, 시크릿이 개인정보를 이기고(접속 문자열 안의 `pw@host`를 이메일 규칙이
+        # 가져가 접속 문자열이 셋으로 쪼개졌다 — 실화면 dev terminal_019), 형식이 고정된 룰(공급자·PEM·접속 문자열)이 모델을
+        # 이기고, 같은 급이면 신뢰도 높은 쪽의 타입을 따른다
+        key = lambda s: (s.type not in AUX_TYPES, s.type in SECRET_TYPES, _precise_rule(s), s.confidence)
         best = max(last, sp, key=key)
         source = last.source if last.source == sp.source else "both"
         if _precise_rule(best):
@@ -55,6 +86,7 @@ def merge_spans(spans: list[Span]) -> list[Span]:
 def detect(blocks: Sequence[Union[Block, str]], mode: Mode = "full", preset: Preset = "balanced",
            stage1: Optional[Stage1Fn] = None) -> list[Span]:
     """mode가 ablation 플래그다: rules | rules+entropy | rules+struct | rules+ai | full(= 전부 + Stage 2)."""
+    blocks = [_normalize_block(b) for b in blocks]
     texts = [b if isinstance(b, str) else b.text for b in blocks]
     use_entropy = mode in ("rules+entropy", "full")
     use_struct = mode in ("rules+struct", "full")
@@ -62,6 +94,10 @@ def detect(blocks: Sequence[Union[Block, str]], mode: Mode = "full", preset: Pre
     model_spans = stage1(texts, preset) if use_ai else [[] for _ in texts]
 
     cross_block = find_pem_across_blocks(texts)
+    geometric = bool(blocks) and all(isinstance(b, Block) for b in blocks)
+    # 2차원 자리(위·왼쪽 라벨, 표 열)는 라인 좌표가 있어야 한다 — 문자열만 들어오면 건너뛴다
+    if use_struct and geometric:
+        cross_block += find_layout_candidates(blocks) + find_neighbor_context_candidates(blocks)
     result: list[Span] = []
     for i, text in enumerate(texts):
         # Stage 0과 Stage 1 중 하나만 잡아도 후보 (미탐 최소화)
@@ -70,7 +106,9 @@ def detect(blocks: Sequence[Union[Block, str]], mode: Mode = "full", preset: Pre
                                  + [sp for sp in cross_block if sp.block == i])
         if mode == "full":
             candidates = stage2(text, candidates, preset)
-        result += extend_wrapped(text, candidates)
+        result += extend_wrapped(text, candidates, next_line=not geometric)
+    if geometric:
+        result = continue_wrapped_lines(list(blocks), result)
     return result
 
 
@@ -90,7 +128,9 @@ def _valueish(piece: str) -> bool:
     return has_digit or (any(c.islower() for c in piece) and any(c.isupper() for c in piece))
 
 
-def extend_wrapped(text: str, spans: list[Span]) -> list[Span]:
+def extend_wrapped(text: str, spans: list[Span], next_line: bool = True) -> list[Span]:
+    """next_line=False면 (1)을 건너뛴다 — 좌표가 있는 블록은 continue_wrapped_lines가 '윗줄이 오른쪽 끝까지 찼는지'를 보고
+    줄바꿈을 판단한다. 문자열만으로는 그 증거가 없어 .env 다음 줄의 키를 꼬리로 붙였다."""
     out = sorted(spans, key=lambda s: s.start)
     for k, sp in enumerate(out):
         if sp.type not in SECRET_TYPES or sp.end - sp.start < _MIN_SPAN_FOR_EXTEND:
@@ -98,9 +138,11 @@ def extend_wrapped(text: str, spans: list[Span]) -> list[Span]:
         limit = out[k + 1].start if k + 1 < len(out) else len(text)
         end = sp.end
         # 1) 줄바꿈 직후의 값 조각 (접속 문자열 `…:3` ↵ `306/app`)
-        if end < len(text) and text[end] == "\n":
+        if next_line and end < len(text) and text[end] == "\n":
             m = _NEXT_LINE_HEAD.match(text, end + 1)
-            if m and m.end() <= limit:
+            nl_end = text.find("\n", end + 1)
+            nl_end = len(text) if nl_end == -1 else nl_end
+            if m and m.end() <= limit and wrap_piece_ok(text[:nl_end], m.start(), m.end()):
                 end = m.end()
         # 2) 같은 줄 끝까지 이어지는 값 조각들 (`nPsPW23C L9WXuHM G1cON`)
         line_end = text.find("\n", end)
@@ -111,8 +153,275 @@ def extend_wrapped(text: str, spans: list[Span]) -> list[Span]:
             if not m or m.end() > limit or not _valueish(m.group(1)):
                 break
             pos = m.end()
-        if pos > end and text[pos:line_end].strip() == "":
+        # 뒤가 줄 끝(닫는 따옴표만)이거나, 조각 바로 뒤에 닫는 괄호·따옴표가 붙어 있으면(`(ghp_…65j W3LnMJLuW)은 팀 공용`,
+        # v2 test browser_068) 값의 꼬리다 — 문장 속 다음 단어는 괄호가 바로 붙지 않는다
+        if pos > end and (text[pos:line_end].strip(" \t'\"`,;)]}") == "" or text[pos:pos + 1] in ")]}'\"`>"):
             end = pos
         if end != sp.end:
             out[k] = sp.model_copy(update={"end": end})
     return out
+
+
+# ---- 화면에서 줄바꿈된 값: 블록 경계를 넘어 좌표로 잇는다 ----
+# 들여쓰기·글자 크기가 달라 다음 줄이 다른 블록이 되면 extend_wrapped(같은 블록 안만)가 못 넘어간다: 터미널 `…:3306` ↵ `/app`,
+# 채팅 말풍선 `접속은 mysql:/` ↵ `user:pw@host…` (실제 화면 dev 줄바꿈 미탐 28건 중 접속 문자열 19건, 2026-10-25).
+_WRAP_PIECE = re.compile(r"[^\s\"'<>,;가-힣]+")
+_MAX_WRAP_LINES = 8
+_COMPLETE_CONN = re.compile(r":\d{2,5}/[\w.\-]+$")   # 포트·경로까지 끝난 접속 문자열 (`:543` ↵ `2/app`처럼 포트에서 잘린 건 아님)
+
+
+def _wrap_below(lines: list, k: int, max_right: dict, screen: tuple[float, float] | None = None,
+                need_full: bool = True, x_hang: float | None = None) -> int | None:
+    """lines[k]가 오른쪽 끝까지 차서 줄바꿈된 줄이면, 이어지는 바로 아래 줄의 인덱스.
+
+    screen=(화면 왼쪽 끝 x, 오른쪽 끝 x): 터미널 하드랩 — 윗줄이 화면 오른쪽 끝까지 차 있으면 다음 줄은 들여쓰기와 상관없이
+    화면 왼쪽 끝에서 시작한다(`"DATABASE_URL=redis://…:3306` ↵ `/app",`, 실화면 dev terminal_019).
+    need_full=False: 윗줄이 꽉 차지 않아도 된다(스킴이 줄 끝에서 잘린 접속 문자열처럼 다른 증거가 있을 때).
+    x_hang: 값이 시작한 x. 폼·표의 값 칸은 라벨 칸 오른쪽에서 시작해 그 x로 줄바꿈된다(내어쓰기, v2 test browser_126)."""
+    bi, ln, _ = lines[k]
+    x, y, w, h = ln.box
+    text = ln.text.rstrip()
+    cw = w / max(1, len(ln.text))
+    if not text:
+        return None
+    hard_wrap = screen is not None and x + w >= screen[1] - 2.5 * cw
+    best = None
+    for j, (bj, l2, _) in enumerate(lines):
+        x2, y2, w2, h2 = l2.box
+        gap = y2 - (y + h)
+        # 바로 아래(좁은 줄 간격), 거의 같은 왼쪽 끝에서 시작. 더 왼쪽에서 시작하는 줄을 허용하면 표의 다음 행 첫 칸
+        # ('Staging', 'DATABASE_URL')을 꼬리로 붙였다(dev 오탐 박스 +89). IDE 줄 번호 칸 때문에 오른쪽은 조금 더 허용
+        if j == k or not l2.text or l2.text[0].isspace() or y2 <= y or gap > 0.6 * max(h, h2):
+            continue
+        at_margin = hard_wrap and abs(x2 - screen[0]) <= 2 * cw
+        hang = x_hang is not None and abs(x2 - x_hang) <= 2 * cw
+        if not (x - 2 * cw <= x2 <= x + 8 * cw or at_margin or hang):
+            continue
+        if text[:4] == l2.text[:4]:   # 'web-01 …' ↵ 'web-02 …', 반복 프롬프트: 목록이지 줄바꿈이 아니다
+            continue
+        if re.match(r"\d+\s", text) and re.match(r"\d+\s", l2.text):   # IDE 줄 번호
+            continue
+        if need_full and not at_margin and x + w < max(max_right[bi], max_right[bj]) - 2.5 * cw:   # 윗줄이 오른쪽 끝까지 차 있어야 줄바꿈
+            continue
+        if best is None or (y2, abs(x2 - x)) < (lines[best][1].box[1], abs(lines[best][1].box[0] - x)):
+            best = j
+    return best
+
+
+def _consonant_run(s: str) -> int:
+    return max((len(m) for m in re.findall(r"[bcdfghjklmnpqrstvwxz]+", s.lower())), default=0)   # y는 모음 취급(`Sentry`)
+
+
+_SHORT_WORDS = frozenset("key id ids url uri api pw pwd otp db app ip the and for set get use run yes no on off ok new old all "
+                         "log tag env dev ops qa".split())
+
+
+def _fragmentish(piece: str, rest: str) -> bool:
+    """줄바꿈으로 잘린 값의 꼬리처럼 생겼나(평범한 단어가 아니다): 숫자, 단어로 안 나뉘는 대소문자, 발음 안 되는 자음 연속
+    (`Cbxlp`), 또는 그 줄에 홀로 있거나 한글 문장이 바로 뒤따르는 3글자 이하 조각(`Ekl`, 말풍선 `ano 맞아?`)."""
+    from pixelclean.detect.rules.structural import _camel_words
+    if not any(c.isalnum() for c in piece):
+        return False
+    alone = rest.strip(" \t'\"`,;.)]}>") == ""
+    if piece.lower() in _SHORT_WORDS:
+        return False   # 라벨 칸의 줄바꿈 `Secret` ↵ `key` (v3.6)
+    if len(piece) <= 3:
+        return alone or len(piece) == 3 and not piece.isupper() and bool(re.match(r"\s?[가-힣]", rest))
+    if re.fullmatch(r"[A-Za-z]+_[\w]+|[A-Z][A-Z0-9_]+", piece):
+        return False   # 키 이름(`SENDGRID_API_KEY`, `snake_case`) — 다음 줄의 라벨·키다
+    if any(c.isdigit() for c in piece) or _consonant_run(piece) >= 4:
+        return True
+    letters = re.sub(r"[^A-Za-z]", "", piece)
+    return bool(letters) and any(c.islower() for c in letters) and any(c.isupper() for c in letters[1:]) \
+        and not _camel_words(letters)
+
+
+def continue_wrapped_lines(blocks: list[Block], spans: list[Span]) -> list[Span]:
+    from pixelclean.detect.rules.structural import _char_x
+    lines = [(bi, ln, off) for bi, b in enumerate(blocks) for ln, off in zip(b.lines, b.line_offsets())]
+    max_right: dict[int, float] = {}
+    for bi, ln, _ in lines:
+        max_right[bi] = max(max_right.get(bi, 0.0), ln.box[0] + ln.box[2])
+    screen = (min(ln.box[0] for _, ln, _ in lines), max(max_right.values())) if lines else None
+    # 줄 끝 = 끝 공백을 뺀 위치 (OCR이 값 뒤 체크 아이콘을 공백으로 정규화한 줄 `…HCP- √`)
+    at_end = {(bi, off + len(ln.text.rstrip())): k for k, (bi, ln, off) in enumerate(lines)}
+
+    def covered(bi: int, a: int, b: int) -> bool:
+        return any(s.block == bi and s.start <= a and s.end >= b for s in out)
+
+    def hard(k: int, j: int) -> bool:
+        """윗줄이 화면 오른쪽 끝에 닿고 아랫줄이 화면 왼쪽 끝에서 시작: 터미널 하드랩 — 단어처럼 생긴 꼬리(`abeps`)도 잇는다."""
+        (_, l1, _), (_, l2, _) = lines[k], lines[j]
+        cw = l1.box[2] / max(1, len(l1.text))
+        return screen is not None and l1.box[0] + l1.box[2] >= screen[1] - 2.5 * cw and abs(l2.box[0] - screen[0]) <= 2 * cw
+
+    def head_piece(j: int, relax: bool = False, is_hard: bool = False, dangling: bool = False) -> tuple[int, int] | None:
+        bi, ln, off = lines[j]
+        m = _WRAP_PIECE.match(ln.text)
+        g = m.group() if m else ""
+        if not g or re.fullmatch(r"\d{1,4}", g) and ln.text[m.end():m.end() + 1].isspace():   # 줄 번호 칸
+            return None
+        # KEY=… 는 새 문장, 'Webhook'·'DEPLOY_TOKEN' 같은 단어는 값 조각이 아니다
+        strict = len(g) >= 2 and any(c.isalnum() for c in g) and "=" not in g.rstrip("=") \
+            and not re.fullmatch(r"[A-Z]?[a-z]+|[A-Z][A-Z_]*", g) and wrap_piece_ok(ln.text, 0, m.end())
+        end = m.end()
+        # 같은 줄에서 OCR 공백으로 끊긴 값 조각까지 (`abeps EHN-fAMwxK`) — 그 뒤가 줄 끝일 때만
+        pos = end
+        while True:
+            t = _TAIL_PIECE.match(ln.text, pos)
+            if not t or not _valueish(t.group(1)) or "=" in t.group(1).rstrip("="):
+                break   # `KEY=값`은 같은 줄의 새 할당이다(diff 줄 `+OPENAI API__KEY=SK…`)
+            pos = t.end()
+        split = pos > end and ln.text[pos:].strip(" \t'\"`,;)]}") == ""
+        if not strict:
+            # 다른 증거가 있으면 짧은·단어 모양 꼬리도 (2026-10-28): 고아 조각·말풍선 한글 문장 앞 조각(`ano 맞아?`),
+            # 화면 끝 하드랩 + 뒤에 OCR 공백으로 끊긴 값 조각(`abeps EHN-fAMwxK`). 줄 번호(`9`)·한 글자는 아니다
+            if not relax or len(g) < 2 or re.fullmatch(r"\d{1,4}", g) or not wrap_piece_ok(ln.text, 0, m.end(), relaxed=True):
+                return None
+            if not (_fragmentish(g, ln.text[m.end():]) or is_hard and split or dangling and g.lower() not in _SHORT_WORDS):
+                return None   # dangling: 윗값이 이음표로 끝남(`pencil-garden-91-` ↵ `piano`) — 단어 모양 꼬리도 (v3.6)
+        return off, off + (pos if split else end)
+
+    out = list(spans)
+    # (a) 줄 끝에서 끝난 시크릿 → 다음 줄 앞 조각 (조각이 그 줄 전체면 계속)
+    for sp in spans:
+        if sp.type not in SECRET_TYPES:
+            continue
+        if sp.rule_id == "conn-string" and _COMPLETE_CONN.search(blocks[sp.block].text[sp.start:sp.end]):
+            continue   # 포트·경로까지 끝난 접속 문자열: 다음 줄은 새 명령이다(`+curl …`, v2 test browser_130)
+        k = at_end.get((sp.block, sp.end))
+        x_hang = None
+        if k is not None and lines[k][2] <= sp.start:
+            x_hang = _char_x(lines[k][1], sp.start - lines[k][2])
+        relax = not _format_rule(sp)   # 고정 형식 규칙(공급자·JWT)의 꼬리는 (c) 재검사가 형식으로 확인한다
+        # 값이 이음표(`-` `_` `.` `@` `/`)로 끝나면 줄이 꽉 차지 않아도 이어진다 — 표 칸 안의 줄바꿈 `pencil-garden-91-` ↵ `piano` (v3.6)
+        dangling = blocks[sp.block].text[sp.end - 1:sp.end] in "-_.@/" and sp.end - sp.start >= 6
+        for _ in range(_MAX_WRAP_LINES):
+            j = None if k is None else _wrap_below(lines, k, max_right, screen, x_hang=x_hang, need_full=not dangling)
+            piece = None if j is None else head_piece(j, relax, hard(k, j), dangling)
+            if piece is None or covered(lines[j][0], *piece):
+                break
+            out.append(sp.model_copy(update={"block": lines[j][0], "start": piece[0], "end": piece[1],
+                                             "rule_id": "wrap-line"}))
+            k = j if piece[1] == lines[j][2] + len(lines[j][1].text.rstrip()) else None
+    # (b) 스킴이 윗줄 끝에 걸친 접속 문자열: 윗줄 끝 토큰 + 아랫줄들 앞 토큰을 이어 _CONN 재검사
+    for k, (bi, ln, off) in enumerate(lines):
+        # 줄 안에 스킴이 있으면 거기서부터(비밀번호·호스트 속 OCR 공백 `seoul@229*@ pro`, `Korea 462!l@…loca`), 없으면 끝 토큰
+        tail = re.search(r"(?<![A-Za-z0-9])[a-z0-9+]{3,}[:;]/{1,2}[^가-힣]*$|[^\s가-힣]+$", ln.text.rstrip(), re.I)
+        if not tail:
+            continue
+        alone = _CONN.search(tail.group()) or _CONN_NO_AT.search(tail.group())
+        if alone and alone.end() == len(tail.group()) and _COMPLETE_CONN.search(alone.group()):
+            continue   # 이 줄에서 이미 끝난 접속 문자열 — 다음 줄을 호스트 꼬리로 붙이지 않는다
+        # 스킴이 줄 끝에서 잘렸으면(`접속은 mysql:/|`) 윗줄이 꽉 차지 않아도 된다 — 채팅 앱은 URL을 '/'에서 끊는다
+        scheme_cut = bool(re.search(r"[a-z0-9+]{3,}[:;][/|l]{0,2}$", tail.group(), re.I))
+        pieces, j = [], k
+        for _ in range(2):
+            j = _wrap_below(lines, j, max_right, screen, need_full=not scheme_cut)
+            piece = None if j is None else head_piece(j)
+            if j is not None and re.match(r"[A-Za-z_][\w.\-]*\s*[:=](?:\s|$)", lines[j][1].text):
+                break   # 다음 줄이 `gitlabToken: …` 같은 새 키 — 호스트·포트 꼬리가 아니다 (v3.5)
+            if j is not None and (piece is None or not pieces):
+                # _CONN이 검증하므로 다음 줄 앞의 OCR 공백 낀 조각까지 통째로(`Tig` ↵ `er 1496$@10.0.3.17:6379/app직접`)
+                lm = re.match(r"[^\s가-힣\"'<>]+(?: [^\s가-힣\"'<>]+)*", lines[j][1].text)
+                if lm and (piece is None or lm.end() > piece[1] - lines[j][2]):
+                    piece = (lines[j][2], lines[j][2] + lm.end())
+            if piece is None:
+                break
+            pieces.append((j, piece))
+            if piece[1] != lines[j][2] + len(lines[j][1].text):
+                break
+        if not pieces:
+            continue
+        t1 = tail.group()
+        joined = t1 + "".join(blocks[lines[j][0]].text[a:b] for j, (a, b) in pieces)
+        m = _CONN.search(joined.replace("|", "/")) or _CONN_NO_AT.search(joined.replace("|", "/"))
+        if not m or m.start() >= len(t1) or m.end() <= len(t1):
+            continue
+        if len(t1) > 0 and not re.search(r"[.:/@]", joined[len(t1):m.end()]) and not scheme_cut:
+            continue   # 다음 줄에서 붙은 부분에 호스트·포트·경로 흔적이 없다(`…@prod-db.` ↵ `if err nil` — 코드 다음 줄)
+        new = [Span(block=bi, start=off + tail.start() + m.start(), end=off + tail.end(), type="connection_string",
+                    confidence=0.9, source="rule", rule_id="conn-wrap")]
+        pos = len(t1)
+        for j, (a, b) in pieces:
+            if m.end() <= pos:
+                break
+            new.append(Span(block=lines[j][0], start=a, end=min(b, a + m.end() - pos), type="connection_string",
+                            confidence=0.9, source="rule", rule_id="conn-wrap"))
+            pos += b - a
+        out += [s for s in new if not covered(s.block, s.start, s.end)]
+    # (c) 줄바꿈 이어 붙여 다시 보기: 윗줄 + 아랫줄 앞 조각을 한 줄로 이어 규칙·판별기를 다시 돌린다. 줄바꿈이 형식을 깬 경우 —
+    #     공급자 접두어·키워드가 잘림(`"sk-p` ↵ `roj-…`, `&pas` ↵ `sword=…`), 길이 조건 미달(`glpat-…kaJ` ↵ `Ekl`),
+    #     헤더 값 앞부분이 짧음(`Bearer VavaSlzaKeid` ↵ `6sP58…`) (v2 dev·test 줄바꿈 미탐, 2026-10-28)
+    out += _rejoin_wrapped(blocks, lines, max_right, screen, out, covered)
+    return out
+
+
+def _rejoin_wrapped(blocks, lines, max_right, screen, out, covered) -> list[Span]:
+    """줄바꿈 연쇄(최대 4줄: 윗줄 + 꽉 찬 다음 줄들의 앞 조각)를 한 줄로 이어 Stage 0·2를 다시 돌리고, 이음매를 넘는 시크릿을 줄별
+    조각으로 되돌린다. '덮였나'는 마스킹 대상(시크릿) 스팬만 본다 — 앞 조각만 본 판별기가 보조 클래스로 내린 JWT 머리
+    (`Bearer eyJ…J9.eyJzdWIiOiAiMjExNT` → hash_or_id)를 이어 붙인 판정이 되살린다(v2 dev browser_025)."""
+    def masked(bi: int, a: int, b: int) -> bool:
+        return any(s.block == bi and s.type in SECRET_TYPES and s.start <= a and s.end >= b for s in out + new)
+
+    new: list[Span] = []
+    for k, (bi, ln, off) in enumerate(lines):
+        text = ln.text.rstrip()
+        if not text or text[-1] in "\"'`;,:)]}" or re.search(r"[가-힣]$", text):
+            continue   # 괄호·구두점으로 끝난 줄은 코드·문장의 끝이다(`… = pwd)` ↵ `if …`)
+        chain = []   # (줄 인덱스, 이은 텍스트 안 시작, 조각 길이)
+        joined, j = text, k
+        for _ in range(3):
+            j = _wrap_below(lines, j, max_right, screen)
+            if j is None:
+                break
+            m = _WRAP_PIECE.match(lines[j][1].text)
+            if not m:
+                break
+            head = m.group()
+            # 다음 줄이 새 문장(`REGION=…`)이면 잇지 않는다 — 단, 윗줄 끝이 쿼리·옵션 구분자 뒤 잘린 키(`&pas`)면 키의 나머지다
+            if re.match(r"[A-Za-z_][\w.\-]*\s*[=:]", head) and not re.search(r"[?&;][A-Za-z_]*$", joined):
+                break
+            chain.append((j, len(joined), len(head)))
+            joined += head
+            if m.end() < len(lines[j][1].text.rstrip()):
+                break   # 조각이 그 줄 전체가 아니면 연쇄는 여기서 끝
+        if not chain:
+            continue
+        cut = len(text)
+        cands = merge_spans(stage0(joined, block=bi, use_entropy=False, use_struct=True))
+        for sp in stage2(joined, cands):
+            if sp.type not in SECRET_TYPES or sp.end <= cut or sp.rule_id == "conn-string":
+                continue   # 접속 문자열 줄바꿈은 (b)가 맡는다(호스트 정규식이 다음 줄 단어 `npm`·`if`까지 삼킨다)
+            j1, _, _ = chain[0]
+            l2 = lines[j1][1]
+            if sp.start >= cut:
+                # 아랫줄 안에서만 잡힌 값은 이음매를 넘는 키워드 덕분일 때만(`&pas` ↵ `sword=값`) — 아니면 아랫줄 혼자 판단할 일
+                wm = re.search(r"[A-Za-z_]+$", joined[:cut])
+                word = (wm.group() if wm else "") + (re.match(r"[A-Za-z_]*", joined[cut:]).group())
+                if not wm or not match_keyword(word):
+                    continue
+            part = l2.text[:max(0, min(sp.end, chain[0][1] + chain[0][2]) - cut)]
+            digits_ok = re.match(r"\s?[가-힣]", l2.text[len(part):]) is not None   # `728 맞아?` (v3.6)
+            if sp.start < cut and (len(part) < 2 and len(chain) == 1 or re.fullmatch(r"\d{1,4}", part) and not digits_ok
+                                   or not wrap_piece_ok(l2.text, 0, len(part), relaxed=True)):
+                continue
+            # 윗줄만으로 이미 값을 잡았으면(완결된 토큰·값) 다음 줄 단어(`changeme`, `Signing`, `Yuki`)는 꼬리가 아니다 —
+            # 꼬리 모양(숫자·무작위 대소문자·자음 연속·고아 조각)일 때만
+            if sp.start < cut and masked(bi, off + cut - 1, off + cut) and not _fragmentish(part, l2.text[len(part):]):
+                continue
+            # 자리·엔트로피 후보는 형식 증거가 없다 — 꼬리가 짧은 단어(`if`, `for`)면 잇지 않는다
+            if sp.start < cut and not _format_rule(sp) and not (_fragmentish(part, l2.text[len(part):])
+                                                                 or wrap_piece_ok(l2.text, 0, len(part))):
+                continue
+            pieces = []
+            if sp.start < cut:
+                pieces.append((bi, off + sp.start, off + cut))
+            for jj, at, n in chain:
+                a, b = max(sp.start, at) - at, min(sp.end, at + n) - at
+                if b > a:
+                    pieces.append((lines[jj][0], lines[jj][2] + a, lines[jj][2] + b))
+            for pb, a, b in pieces:
+                if not masked(pb, a, b):
+                    new.append(sp.model_copy(update={"block": pb, "start": a, "end": b, "rule_id": "wrap-rejoin"}))
+    return new
