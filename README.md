@@ -22,12 +22,14 @@
 ```powershell
 python -m venv .venv
 .venv\Scripts\python -m pip install -e ".[ocr,server,synth,dev]"
-.venv\Scripts\python -m pytest -q                                        # 97 passed 나오면 정상
+.venv\Scripts\python -m pytest -q                                        # 286 passed 나오면 정상 (2026-10-28, v3.6)
 .venv\Scripts\python -m uvicorn pixelclean.server.app:app --port 8000   # 첫 실행 때 OCR 모델 자동 다운로드
 ```
 
 - 뜨면 `http://localhost:8000/health` → `{"ok": true, ...}`. 프론트는 `POST /detect`에 이미지를 보내면 박스를 받는다(형식은 FRONTEND_REQUEST 2절).
 - 터미널 시연: `.venv\Scripts\python scripts\demo.py --noise` — 룰 / 룰+구조 후보 / 전체가 같은 텍스트에서 뭘 잡는지.
+- 서버 없이 이미지 하나 가리기: `.venv\Scripts\python -m pixelclean.cli mask shot.png` → `shot.masked.png` (단색 박스, 새 캔버스. `scan`은 박스 목록 JSON).
+- 탐지기 성능·정책·한계: [docs/MODEL_CARD.md](docs/MODEL_CARD.md) (2026-10-27).
 - 시연 이미지: `demo/*.png` (전부 가짜 값).
 
 ## 모두가 지킬 것
