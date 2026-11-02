@@ -18,6 +18,8 @@
   ctx-neighbor                                바로 위 이웃 블록(앞 말풍선)에 사람이 쓴 비밀번호 언급이 있고 이 블록엔 뚜렷한 비밀번호 모양 값
   ctx-chat (v3.7)                             대화 줄이면 키워드 없이도 뚜렷한 비밀번호 모양 값: 한글 문장 줄의 단어,
                                               또는 단어 하나뿐인 줄인데 바로 위·아래 줄이 한글 문장(말풍선). 코드 줄에는 켜지지 않는다
+  ctx-answer (v3.8)                           값 하나뿐인 줄이고 위 5줄 안에 사람이 쓴 비밀번호 언급(질문) → 소문자+숫자 값도.
+                                              줄 단위라 좌우로 엇갈린 말풍선·영문 Slack에서도 돈다
 
 키워드는 OCR이 글자를 틀려도 잡히게 **편집거리 1~2 퍼지 매칭**(OCR 혼동 쌍은 거리 0)으로 찾는다. 많이 뽑는 게 일이고,
 가짜를 거르는 건 Stage 2 몫이다(합집합 원칙: 셋 중 하나만 잡아도 후보).
@@ -420,7 +422,10 @@ def find_structural_candidates(text: str, block: int = 0) -> list[Span]:
             hits.append(Hit(v[0], v[1], "token", "url"))
     for m in re.finditer(r"https?://([A-Za-z0-9_\-.]{12,})@", text):
         hits.append(Hit(m.start(1), m.end(1), "token", "url"))
-    for m in re.finditer(r"https?://[\w.\-%]{1,40}:([^\s/\"'<>]+)", text):
+    # v3.8: http(s)만 보던 것을 파일 공유·원격 스킴까지(v4dev `ftp://uploader:…@`, `smb://backup:…@` 미탐), 그리고 비밀번호
+    # 안의 OCR 공백 한 칸(`busan 200#@files.internal`) — 공백 뒤 조각이 '@호스트'로 끝날 때만 잇는다
+    for m in re.finditer(r"(?:https?|s?ftps?|smb|cifs|ssh|svn|git|wss?|ldaps?|rsync|davs?)://[\w.\-%]{1,40}:"
+                         r"([^\s/\"'<>]+(?: [^\s/\"'<>@]{1,12}@[^\s/\"'<>]+)?)", text):
         rest = m.group(1)
         if "@" not in rest:
             # OCR이 '@'를 전부 'a'로 읽으면 `deploy:Summera547#apypi.internal`처럼 '@'가 없다. 포트(숫자)가 아니고
@@ -839,6 +844,11 @@ def _ko_sentence(s: str) -> bool:
 _HASH_PREFIX = re.compile(r"(?i)^(?:sha\d*|md5|h1|hl|blake2?b?|sha512-)[:\-]")
 
 
+# 이름·식별자를 알려 주는 문장의 단서. 같은 줄에 비밀번호 언급이 없을 때만 ctx-chat을 끈다
+_NAME_CONTEXT = re.compile(r"레포|저장소|브랜치|아이디|닉네임|계정명|와이파이|(?<![A-Za-z])(?:repo|branch|ID|SSID|wi-?fi|username)(?![A-Za-z])",
+                           re.I)
+
+
 def _chat_pw(v: str) -> bool:
     v = v.rstrip(".,:!?~")  # 문장 끝 부호는 떼고 본다 (값 자체의 !·? 는 _strong_pw가 다시 본다)
     return len(v) >= 6 and _strong_pw(v) and not _URLISH.search(v) and not _HASH_PREFIX.search(v)
@@ -861,6 +871,8 @@ def find_chat_lone_candidates(blocks: Sequence) -> list[Span]:
     for bi, ln, off in rows:
         text = ln.text
         x, y, w, h = ln.box
+        if _NAME_CONTEXT.search(text) and not _human_pw_mention(text):
+            continue   # v3.8: `레포 이름 team-api2024`, `카페 와이파이는 KT_GiGA_5G_2F` — 이름을 알려 주는 문장 (v4dev·pii_dev 함정 값)
         if _ko_sentence(text):
             ok = True
         elif len(text.split()) == 1:
@@ -891,6 +903,48 @@ def find_chat_lone_candidates(blocks: Sequence) -> list[Span]:
                 s = off + m.start() + lead
                 spans.append(Span(block=bi, start=s, end=s + len(v), type="password",
                                   confidence=0.6, source="rule", rule_id="ctx-chat"))
+    return spans
+
+
+def _lower_pw(v: str) -> bool:
+    """사람이 정한 소문자+숫자 비밀번호(`panda7137`, `tiger1041`). 아이디와 모양이 같아서 질문 바로 뒤에서만 쓴다."""
+    return (6 <= len(v) <= 32 and bool(re.fullmatch(r"[a-z0-9_.!@#$%^&*-]+", v))
+            and sum(c.isdigit() for c in v) >= 2 and sum(c.isalpha() for c in v) >= 3
+            and not re.fullmatch(r"[0-9a-f]+(?:-[0-9a-f]+)*-?", v) and not _codeish(v) and not _URLISH.search(v))
+    # 하이픈 낀 16진수는 UUID·커밋 조각(`bfed9cb9-bc7`, v2 dev browser_083 — 위에 비밀번호 언급이 있는 시크릿 없는 화면)
+
+
+def find_chat_answer_candidates(blocks: Sequence) -> list[Span]:
+    """v3.8 (2026-11-02): 질문에 대한 답 말풍선. 값 하나뿐인 줄이고, 위쪽 가까운 줄 5개 중에 사람이 쓴 비밀번호 언급
+    (`와이파이 비번 뭐였지?`, `what's the pw for the jump host`)이 있으면 소문자+숫자 값도 비밀번호 후보로 올린다.
+    ctx-chat은 단서 없이 켜지므로 뚜렷한 모양만 보고, ctx-neighbor는 블록이 가로로 겹쳐야 해서 좌우로 엇갈린 말풍선·
+    한글 없는 영문 대화에서 돌지 않았다(v4dev kakao·slack 미탐). 여기서는 줄 단위로 위만 본다. 아이디만 보낸 줄(`genesis602`)은
+    위에 비밀번호 언급이 없으면 켜지지 않는다.
+    """
+    rows = [(bi, ln, off) for bi, b in enumerate(blocks) for ln, off in zip(b.lines, b.line_offsets())]
+    spans: list[Span] = []
+    for bi, ln, off in rows:
+        token = ln.text.strip()
+        if len(token.split()) != 1:
+            continue
+        v = token.rstrip(".,~")
+        if not (_lower_pw(v) or _chat_pw(v)):
+            continue
+        x, y, w, h = ln.box
+        above = []
+        for _, other, _ in rows:
+            ox, oy, ow, oh = other.box
+            gap = y - (oy + oh)
+            hgap = max(ox - (x + w), x - (ox + ow), 0)
+            # 카톡은 질문(왼쪽)과 답(오른쪽) 말풍선이 화면 양 끝이라 가로로 멀다(v4dev kakao: 720px = 줄 높이 28배)
+            if other is ln or gap < -0.3 * h or gap > 8 * max(h, oh) or hgap > 40 * h:
+                continue
+            above.append((gap, other.text))
+        # Slack은 말풍선마다 `이름 시각` 줄이 끼어 질문이 위로 4번째 줄이 된다 → 가까운 5줄
+        if any(_human_pw_mention(t) for _, t in sorted(above)[:5]):
+            s = off + ln.text.index(token)
+            spans.append(Span(block=bi, start=s, end=s + len(v), type="password", confidence=0.6, source="rule",
+                              rule_id="ctx-answer"))
     return spans
 
 

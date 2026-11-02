@@ -195,3 +195,14 @@ def test_evalset_label_short_wrapped_prefix_counts():
              TextLine(text="jason64:Hello734#@10.0.3.17:27017/app 로", box=(0, 33, 520, 30))]
     boxes = label_image(lines, {"v0": [("connection_string", conn)]})
     assert sorted(b["box"][1] for b in boxes) == [0, 33]
+
+
+def test_evalset_label_ignores_short_fragment_matches_when_value_is_whole_on_a_line():
+    # `sarang59`의 `ran` 세 글자가 다른 줄 `transform`에도 맞아 박스가 생기던 버그 (v4oss, 2026-11-03)
+    from pixelclean.data.evalset_label import label_image
+    from pixelclean.schema import TextLine
+    lines = [TextLine(text='password = "sarang59"', box=(0, 0, 210, 20)),
+             TextLine(text="def _transform_url(", box=(0, 40, 190, 20)),
+             TextLine(text='"""Transform and replace netloc', box=(0, 80, 310, 20))]
+    boxes = label_image(lines, {"v0": [("password", "sarang59")]})
+    assert len(boxes) == 1 and boxes[0]["box"][1] == 0

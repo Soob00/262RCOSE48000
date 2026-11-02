@@ -6,8 +6,9 @@ from typing import Callable, Optional, Sequence, Union
 
 from pixelclean.detect.filter import stage2
 from pixelclean.detect.rules import _CONN, _CONN_NO_AT, find_pem_across_blocks, stage0
-from pixelclean.detect.rules.structural import (find_chat_lone_candidates, find_layout_candidates,
-                                               find_neighbor_context_candidates, match_keyword)
+from pixelclean.detect.rules.structural import (find_chat_answer_candidates, find_chat_lone_candidates,
+                                               find_layout_candidates, find_neighbor_context_candidates,
+                                               match_keyword)
 from pixelclean.detect.rules.wrap import wrap_piece_ok
 from pixelclean.schema import AUX_TYPES, SECRET_TYPES, Block, Mode, Preset, Span, TextLine
 
@@ -99,7 +100,7 @@ def detect(blocks: Sequence[Union[Block, str]], mode: Mode = "full", preset: Pre
     # 2차원 자리(위·왼쪽 라벨, 표 열)는 라인 좌표가 있어야 한다 — 문자열만 들어오면 건너뛴다
     if use_struct and geometric:
         cross_block += (find_layout_candidates(blocks) + find_neighbor_context_candidates(blocks)
-                        + find_chat_lone_candidates(blocks))
+                        + find_chat_lone_candidates(blocks) + find_chat_answer_candidates(blocks))
     result: list[Span] = []
     for i, text in enumerate(texts):
         # Stage 0과 Stage 1 중 하나만 잡아도 후보 (미탐 최소화)
@@ -249,7 +250,9 @@ def continue_wrapped_lines(blocks: list[Block], spans: list[Span]) -> list[Span]
     at_end = {(bi, off + len(ln.text.rstrip())): k for k, (bi, ln, off) in enumerate(lines)}
 
     def covered(bi: int, a: int, b: int) -> bool:
-        return any(s.block == bi and s.start <= a and s.end >= b for s in out)
+        # 보조 클래스(hash_or_id·placeholder)는 가리지 않으므로 '덮임'이 아니다 — 꼬리 조각을 판별기가 해시로 따로
+        # 판정했어도 윗줄 시크릿의 꼬리로 잇는다 (모델 카드 §5 알려진 결함, v2c 줄바꿈 꼬리 미탐)
+        return any(s.block == bi and s.start <= a and s.end >= b and s.type not in AUX_TYPES for s in out)
 
     def hard(k: int, j: int) -> bool:
         """윗줄이 화면 오른쪽 끝에 닿고 아랫줄이 화면 왼쪽 끝에서 시작: 터미널 하드랩 — 단어처럼 생긴 꼬리(`abeps`)도 잇는다."""

@@ -45,6 +45,11 @@ class RapidEngine:
             "Rec.ocr_version": OCRVersion(rec_version),
             "Rec.model_type": ModelType(rec_type),
         }
+        # 추론 스레드: 기본(-1 = 모든 코어)은 고성능·저전력 코어가 섞인 노트북 CPU에서 느린 코어가 전체를 끌어내린다.
+        # Core Ultra 7 258V(4P+4LPE) dev 20장 ×3회: 모든 코어 p50 2,194ms → 4개 1,705ms(−22%), OCR 텍스트 동일 (2026-11-03)
+        threads = int(os.environ.get("PIXELCLEAN_OCR_THREADS", str(min(4, os.cpu_count() or 4))))
+        if threads > 0:
+            params["EngineConfig.onnxruntime.intra_op_num_threads"] = threads
         limit = det_limit_side or int(os.environ.get("PIXELCLEAN_DET_LIMIT", "0"))
         if limit:
             params.update({"Det.limit_type": "max", "Det.limit_side_len": limit})

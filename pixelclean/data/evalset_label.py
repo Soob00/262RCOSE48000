@@ -88,8 +88,13 @@ def label_image(lines: list[TextLine], values: dict[str, list[tuple[str, str]]])
             found[best[0]].append((line, *best[1], best[2]))
     boxes = []
     for vid, pieces in found.items():
+        # 값이 한 줄에 온전히(95% 이상 — 줄바꿈된 값의 첫 줄은 대개 이보다 짧다) 있으면 그 줄만 쓴다 — 짧은 값의 3글자 우연 일치(`sarang59`의 `ran` ↔ `transform`,
+        # `admin1528!!` ↔ `DB_USER=admin`)가 다른 줄에 박스를 만들던 문제 (v4oss·v4/D, 2026-11-03). 조각 잇기는 줄바꿈된 값에만
+        whole = [p for p in pieces if p[3] >= 0.95 * len(p[6])]
+        if whole:
+            pieces[:] = whole
         # 줄바꿈으로 잘린 짧은 앞/뒤 조각을 먼저 이어 붙이고 나서 80%를 판정한다(카톡 말풍선처럼 좁은 화면)
-        for line, a, b, _, va, vb, value in list(pieces):
+        for line, a, b, _, va, vb, value in list(pieces) if not whole else []:
             for below, rest in ((True, value[vb:]), (False, value[:va])):
                 hit = _wrapped_rest(lines, line, rest, below) if 0 < len(rest) <= PIECE_MAX else None
                 if hit and all(hit[0] is not p[0] for p in pieces):

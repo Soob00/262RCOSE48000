@@ -212,3 +212,22 @@ def test_v33_formats(text, value):
 @pytest.mark.parametrize("text", ["DB_PASSWORD=$DB_PASSWORD", "password: ${VAULT_DB_PASS}", "export TOKEN=$github_token"])
 def test_env_references_stay_placeholders(text):
     assert masked_text(text) == []
+
+
+# ---- v3.8: http(s) 밖의 URL 자격증명, 공개 테스트 카드 ----
+def test_ftp_and_smb_url_credentials():
+    assert covers('FTP_URL = "ftp://uploader:bluesky_761!@files.internal/incoming"', "bluesky_761!")
+    assert covers("smbclient smb://backup:qwer1478!!@nas.internal/share -c 'ls'", "qwer1478!!")
+
+
+def test_url_password_with_one_ocr_space():
+    text = 'FTP__URL "ftp://uploader:busan 200#@files.internal/incoming"'
+    s = text.index("busan")
+    assert any(sp.start <= s and sp.end >= text.index("@files") for sp in detect([text], mode="full")
+               if sp.type not in AUX_TYPES)
+
+
+def test_public_test_card_is_not_masked_only_when_called_a_test():
+    assert masked_text("테스트 카드 4111-1111-1111-1111 은 정상 승인") == []
+    assert masked_text("sandbox card 4242 4242 4242 4242 works") == []
+    assert masked_text("결제 카드 4242-4242-4242-4242 로 해 주세요") != []

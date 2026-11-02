@@ -50,6 +50,13 @@ def rrn_checksum_ok(d: str) -> bool:
     return (11 - sum(int(c) * w for c, w in zip(d, weights)) % 11) % 10 == int(d[12])
 
 
+# Stripe·Adyen·Toss 등 문서에 공개된 테스트 카드 번호 (실제 결제 불가)
+_TEST_CARDS = frozenset({"4111111111111111", "4242424242424242", "4000056655665556", "5555555555554444",
+                         "5200828282828210", "378282246310005", "371449635398431", "6011111111111117",
+                         "3566002020360505", "4012888888881881", "5105105105105100", "4000000000000002"})
+_TEST_CONTEXT = re.compile(r"테스트|샘플|예시|더미|(?<![A-Za-z])(?:test|sample|example|dummy|sandbox)(?![A-Za-z])", re.I)
+
+
 def luhn_ok(d: str) -> bool:
     total = 0
     for i, c in enumerate(reversed(d)):
@@ -95,6 +102,9 @@ def find_korean_identifiers(text: str, block: int = 0) -> list[Span]:
         groups = [len(g) for g in re.split(SEP, m.group()) if g]
         if seps and groups not in ([4, 4, 4, 4], [4, 6, 5], [4, 4, 4, 3], [4, 4, 4, 2], [4, 4, 4, 1]):
             continue   # 소수점 숫자(`4409.722701715714`)·임의 묶음은 카드 번호가 아니다
+        if d in _TEST_CARDS and _TEST_CONTEXT.search(text[max(0, m.start() - 40):m.end() + 20]):
+            continue   # v3.8: 결제사 공개 테스트 카드를 테스트라고 밝힌 문장(pii_dev 함정 값). 단서가 없으면 그대로 가린다
+            # (test_precision: `결제 카드 4111-1111-1111-1111 로 해 주세요`는 가림)
         grouped = bool(seps)
         context = bool(_CARD_CONTEXT.search(text[max(0, m.start() - 40):m.end() + 20]))
         if luhn_ok(d) and (grouped or context):
