@@ -24,6 +24,71 @@ _PLACEHOLDER_PII = re.compile(
     r"@(?:example|test|sample|domain)\.|^0?10[-\s.]?(?:0000|1234|1111|xxxx)[-\s.]?(?:0000|5678|1111|xxxx)$"
     r"|^0{6}-?0{7}$|^1234[-\s]?5678[-\s]?9012[-\s]?3456$", re.I)
 
+# 판별기가 볼 수 없는 증거로 잡힌 후보는 "예시 값인지"만 본다(공급자 규칙과 같은 면제 경로).
+#  - layout-*·ctx-neighbor·ctx-chat: 근거(위 라벨·열 머리글·앞 말풍선·주변 대화 줄)가 블록 밖에 있다. 판별기는 같은 줄 앞 64자만 본다.
+#  - 비밀번호 전용 자리(flag·pair·pgpass·sql·korean·space)의 password: 판별기 학습 데이터에 이 자리가 거의 없어 해시로 뒤집었다.
+#    값이 비밀번호 모양일 때만 면제한다(무시크릿 텍스트에서 URL 경로가 면제로 통과하던 문제, 2026-10-25).
+_PW_SLOTS = ("struct-flag", "struct-pair", "struct-pgpass", "struct-sql", "struct-korean", "struct-space", "struct-url",
+             "struct-repl")   # REPL·콘솔 출력: 키워드 키를 읽은 식 다음 줄의 따옴표 값 (v3.3)
+# 모양만으로 예시 값이 확실한 것: X·*·• 8개 이상 연속, <...>, ${...}, {{...}}, %VAR%
+_HARD_PLACEHOLDER = re.compile(r"(?i:x{8,})|\*{6,}|•{4,}|^<[^<>]{2,40}>$|^\$\{[^}]+\}$|^\{\{[^}]+\}\}$|^%[A-Za-z_]+%$")
+
+
+# 비밀번호 자리는 마지막 '@'까지 — 비밀번호 속 '@'(`abrock:Admin@1071*@cache.svc`)에서 끊으면 'Admin'을 예시 값으로 봤다 (2026-10-28)
+_CONN_USERINFO = re.compile(r"://([^\s:/@]*)\s?:(\S*)@")
+_PLACEHOLDER_PW = frozenset({"password", "passwd", "pass", "pwd", "secret", "changeme", "example", "test", "user", "admin",
+                             "your_password", "yourpassword", "mypassword", "pw", "xxx", "***", "<password>", "[password]"})
+
+
+def _placeholder_conn(cand: str) -> bool:
+    """문서·예제의 접속 문자열 `postgresql://user:password@localhost:5432/app` — 비밀번호 자리가 단어 'password' 같은 예시 값."""
+    m = _CONN_USERINFO.search(cand)
+    if not m:
+        return False
+    pw = m.group(2).lower()
+    return pw in _PLACEHOLDER_PW or bool(re.fullmatch(r"<[^>]+>|\$\{?\w+\}?|\*+|x{3,}|%\w+%|\{\{.*\}\}", pw))
+
+
+# 값 자체에 예시 흔적이 있는가: 예시 단어·연속 문자·반복
+_PLACEHOLDERISH = re.compile(r"example|sample|dummy|test|demo|changeme|pass(?:wor)?d?|secret|your|my[_\-]?|xxx|1234|abcd|qwer|"
+                             r"foo|bar|placeholder|redacted|todo|insert|replace|default|(.)\1{3,}", re.I)
+
+
+def _markup_like(v: str) -> bool:
+    """기호가 있어도 비밀번호가 아닌 것: 마크다운 강조 `*solely*`, 색상 `#d0d0d0`, 포맷 문자열 `%s/PKG-INFO`·`{}`,
+    대소문자·숫자 없이 소문자+기호뿐인 단어 (시크릿 없는 코드 코퍼스 오탐, 2026-10-28)."""
+    return bool(re.fullmatch(r"[*_~`]+[\w\-]+[*_~`]+|#[0-9a-fA-F]{3,8}", v) or re.search(r"%[sdr(]|\{\}", v)) \
+        or not (re.search(r"\d", v) or (re.search(r"[a-z]", v) and re.search(r"[A-Z]", v)))
+
+
+def _contaminated_placeholder(sp: Span, cand: str) -> bool:
+    """키워드 자리(`<PASSWORD>값`, `password: 값`)의 비밀번호를 판별기가 placeholder로 볼 때, 그 근거가 값이 아니라 주변이면
+    (`${DB_PASSWORD}`가 윗줄에 있는 XML — v2 test terminal_066) 뒤집지 않는다. 값이 3종 이상 문자로 된 비밀번호 모양이고
+    예시 흔적이 없을 때만 (2026-10-28)."""
+    from pixelclean.detect.rules.structural import _classes, _pw_shape
+    v = cand.strip("\"'`")
+    return (sp.type in ("password", "token", "api_key") and sp.rule_id in ("struct-assign", "struct-label", "struct-space", "struct-header")
+            and _pw_shape(v) and _classes(v) >= 3 and not _PLACEHOLDERISH.search(v) and not _markup_like(v)
+            and not re.search(r"[\[({<]", v))   # 코드 식 조각(`token=sTAGING["token"]`의 'sTAGING[')은 아니다
+
+
+def _symbol_secret(sp: Span, cand: str) -> bool:
+    """키워드 자리 값을 판별기가 해시·ID로 볼 때, 값에 해시·ID에는 없는 기호(`! # $ % ^ & * @ ~`)가 있으면 비밀번호다 —
+    hex·base64·UUID·다이제스트는 이 기호를 쓰지 않는다(`REDIS AUTH: "XBfhXINjys%U"` — v2 dev terminal_112, 2026-10-28)."""
+    from pixelclean.detect.rules.structural import _codeish, _pw_shape
+    v = cand.strip("\"'`")
+    return (sp.rule_id in ("struct-assign", "struct-label", "struct-space", "struct-header")
+            and bool(re.search(r"[!#$%^&*@~]", v)) and _pw_shape(v) and not _codeish(v) and not _markup_like(v)
+            and not _PLACEHOLDERISH.search(v) and not re.search(r"[\[({<]", v))
+
+
+def _exempt_slot(sp: Span, cand: str) -> bool:
+    from pixelclean.detect.rules.structural import _pw_shape
+    rid = sp.rule_id or ""
+    if rid.startswith("layout-") or rid in ("ctx-neighbor", "ctx-chat"):
+        return True
+    return rid in _PW_SLOTS and sp.type == "password" and _pw_shape(cand)
+
 
 @lru_cache(maxsize=2)
 def _load_booster(path: Path):
@@ -31,6 +96,24 @@ def _load_booster(path: Path):
         return None
     import lightgbm as lgb
     return lgb.Booster(model_file=str(path))
+
+
+@lru_cache(maxsize=4)
+def model_version(model_path: Path | None = None) -> str:
+    """응답·로그에 실을 버전: `rules-v3.4+stage2-v3-83f-<학습 시각>-<파일 해시 8자>`. 모델이 없으면 `rules-v3.4+rules-only`."""
+    import hashlib
+    import json
+    from pixelclean.detect.rules import RULES_VERSION
+    path = model_path or DEFAULT_MODEL
+    if not path.exists():
+        return f"{RULES_VERSION}+rules-only"
+    digest = hashlib.md5(path.read_bytes()).hexdigest()[:8]
+    meta = path.with_suffix(".json")
+    if meta.exists():
+        m = json.loads(meta.read_text(encoding="utf-8"))
+        return f"{RULES_VERSION}+stage2-{m.get('features', 'v3')}-{m.get('n_features', '?')}f-{m.get('created', '')[:10]}-{digest}"
+    booster = _load_booster(path)
+    return f"{RULES_VERSION}+stage2-{booster.num_feature() if booster else '?'}f-{digest}"
 
 
 @lru_cache(maxsize=1)
@@ -55,12 +138,18 @@ def _heuristic_proba(f: dict[str, float]) -> tuple[float, float, float]:
     return 0.85, 0.05, 0.1
 
 
-def classify(text: str, start: int, end: int, model_path: Path | None = None) -> tuple[float, float, float]:
-    """(P(genuine), P(placeholder), P(irrelevant))"""
-    feats = extract(text, start, end)
+def classify(text: str, start: int, end: int, model_path: Path | None = None,
+             rule_id: str | None = None) -> tuple[float, float, float]:
+    """(P(genuine), P(placeholder), P(irrelevant)). 모델 파일의 피처 수로 v2(36)·v3 추출기를 고른다 — 옛 모델 파일도 그대로 돈다."""
     booster = _load_booster(model_path or DEFAULT_MODEL)
     if booster is None:
-        return _heuristic_proba(dict(zip(FEATURE_NAMES, feats)))
+        return _heuristic_proba(dict(zip(FEATURE_NAMES, extract(text, start, end))))
+    if booster.num_feature() == len(FEATURE_NAMES):
+        feats = extract(text, start, end)
+    else:
+        from pixelclean.detect.filter.features_v3 import extract as extract_v3
+        # v3.x 피처는 뒤에만 덧붙인다 → 옛 v3 모델(76피처)은 앞부분만 넘기면 그대로 돈다
+        feats = extract_v3(text, start, end, rule_id)[:booster.num_feature()]
     p = booster.predict([feats])[0]
     return float(p[0]), float(p[1]), float(p[2])
 
@@ -81,6 +170,10 @@ def stage2(text: str, spans: list[Span], preset: str = "balanced", model_path: P
     out = []
     for sp in spans:
         cand = text[sp.start:sp.end]
+        if sp.type in SECRET_TYPES and (_HARD_PLACEHOLDER.search(cand) or _placeholder_conn(cand)):
+            # `SENTRY_DSN: XXXXXXXX`, `sk_test_XXXXXXXXXXXXXXXX`, `<YOUR_TOKEN>` — 공급자 규칙이 잡아도 예시 값이다
+            out.append(sp.model_copy(update={"type": "placeholder", "confidence": 0.95}))
+            continue
         if sp.type not in SECRET_TYPES:
             if sp.type in ("phone", "email", "rrn", "card") and _PLACEHOLDER_PII.search(cand):
                 sp = sp.model_copy(update={"type": "placeholder"})
@@ -98,18 +191,32 @@ def stage2(text: str, spans: list[Span], preset: str = "balanced", model_path: P
             continue
         # conn-string(scheme://user:pass@host)은 형식 자체가 증거인데 신뢰도 0.9라 일반 경로로 가서 MSR 판별기가
         # hash_or_id로 뒤집었다(시연 이미지·홀드아웃 접속 문자열 0.75의 원인) → 공급자 규칙과 같은 면제 경로로
-        if sp.type == "private_key" or sp.rule_id == "conn-string" or (
+        if sp.type == "private_key" or sp.rule_id == "conn-string" or _exempt_slot(sp, cand) or (
                 sp.rule_id and sp.rule_id not in ("generic-api-key", "entropy")
                 and sp.source != "model" and sp.confidence >= 0.95):
             # 접두어가 고정된 공급자 규칙은 형식 자체가 증거 — placeholder 여부만 본다
-            g, p, _ = classify(text, sp.start, sp.end, model_path)
+            g, p, _ = classify(text, sp.start, sp.end, model_path, sp.rule_id)
             out.append(sp.model_copy(update={"type": "placeholder"}) if p > 0.8 else sp)
             continue
-        g, p, i = classify(text, sp.start, sp.end, model_path)
+        from pixelclean.detect.rules.structural import _codeish
+        key = re.search(r"([A-Za-z_][\w .\-]{0,40}?)\s*[\"']?\s*(?::=|[:=])\s*[\"'`]*$", text[text.rfind("\n", 0, sp.start) + 1:sp.start])
+        if key and re.search(r"(?i)example|sample|dummy|fake|mock", key.group(1)):
+            # 키 이름이 예시임을 밝힌 값(`API_KEY_SAMPLE: …`, `example_key=…`) — 형식 규칙이 아닌 후보만 (v3.5)
+            out.append(sp.model_copy(update={"type": "placeholder", "confidence": 0.9}))
+            continue
+        if _codeish(cand.strip("\"'`")):
+            # `token[:-1]`, `n.lower()`, `OAuthFlowClientCredentials` — 코드 식·식별자 (시크릿 없는 코드 5만 조각 오탐, 2026-10-27)
+            out.append(sp.model_copy(update={"type": "hash_or_id", "confidence": 0.9}))
+            continue
+        g, p, i = classify(text, sp.start, sp.end, model_path, sp.rule_id)
         if cross is not None:
             g = cross_p[id(sp)]  # 진위는 cross-encoder가, 보조 클래스 구분은 LightGBM이
         if g >= thr:
             out.append(sp.model_copy(update={"confidence": round(min(sp.confidence, max(g, 0.05)), 4)}))
+        elif p >= i and _contaminated_placeholder(sp, cand):
+            out.append(sp.model_copy(update={"confidence": round(max(g, 0.5), 4)}))
+        elif i > p and _symbol_secret(sp, cand):
+            out.append(sp.model_copy(update={"type": "password", "confidence": round(max(g, 0.5), 4)}))
         elif p >= i:
             out.append(sp.model_copy(update={"type": "placeholder", "confidence": round(p, 4)}))
         else:

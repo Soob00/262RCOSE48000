@@ -4,7 +4,8 @@
 # 검증 상태:
 #   synth        : 코드와 동기화됨
 #   ai4privacy   : pii-masking-300k 공개 데이터 카드의 레이블 기준. 팀 로더의 "16개 사용 레이블"과 대조 필요
-#   kdpii, spy   : 원본 데이터 없이 논문·데이터 카드 기억에 의존해 작성 — 팀의 기존 로더 레이블 목록으로 반드시 교체·확인
+#   kdpii        : Zenodo test.json(4,891문장) 실제 레이블 33종과 대조 완료 (2026-10-23)
+#   spy          : 기존 load_spy.py로 집계한 실제 레이블 7종(데이터셋 계획서)과 일치 확인 (2026-10-23)
 datasets:
   synth:
     api_key: api_key
@@ -84,6 +85,11 @@ datasets:
     TM_BLOOD_TYPE: null
     TMI_HEALTH: null
     TMI_OCCUPATION: null
+    LC_PLACE: null
+    FD_MAJOR: null
+    QT_LENGTH: null
+    QT_WEIGHT: null
+    QT_GRADE: null
 
   spy:
     NAME: name

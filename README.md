@@ -22,12 +22,14 @@
 ```powershell
 python -m venv .venv
 .venv\Scripts\python -m pip install -e ".[ocr,server,synth,dev]"
-.venv\Scripts\python -m pytest -q                                        # 97 passed 나오면 정상
+.venv\Scripts\python -m pytest -q                                        # 292 passed, 3 skipped 나오면 정상 (2026-10-28, v3.7)
 .venv\Scripts\python -m uvicorn pixelclean.server.app:app --port 8000   # 첫 실행 때 OCR 모델 자동 다운로드
 ```
 
 - 뜨면 `http://localhost:8000/health` → `{"ok": true, ...}`. 프론트는 `POST /detect`에 이미지를 보내면 박스를 받는다(형식은 FRONTEND_REQUEST 2절).
 - 터미널 시연: `.venv\Scripts\python scripts\demo.py --noise` — 룰 / 룰+구조 후보 / 전체가 같은 텍스트에서 뭘 잡는지.
+- 서버 없이 이미지 하나 가리기: `.venv\Scripts\python -m pixelclean.cli mask shot.png` → `shot.masked.png` (단색 박스, 새 캔버스. `scan`은 박스 목록 JSON).
+- 탐지기 성능·정책·한계: [docs/MODEL_CARD.md](docs/MODEL_CARD.md) (2026-10-28, v3.7). 10-22 이후 바뀐 것과 수치 요약: [docs/REPORT_2026-10-28.md](docs/REPORT_2026-10-28.md).
 - 시연 이미지: `demo/*.png` (전부 가짜 값).
 
 ## 모두가 지킬 것
@@ -43,7 +45,7 @@ python -m venv .venv
 pixelclean/          파이썬 패키지 — ocr/ blocks/ server/(백엔드) · detect/ data/ eval/(AI) · schema.py taxonomy.yaml config/
 frontend/            프론트 (담당자 신규 작성)
 evalset/             실제 화면 평가셋 (내용은 git 제외)
-docs/                FRONTEND_REQUEST · contracts · HANDOFF · RELATED_WORK
+docs/                FRONTEND_REQUEST · contracts · HANDOFF · MODEL_CARD · REPORT · RELATED_WORK
 models/              기본 판별기 stage2_lgbm.txt (다른 모델 파일은 git 제외)
 demo/  scripts/  tests/
 ```
@@ -55,7 +57,7 @@ demo/  scripts/  tests/
 | 텍스트 ablation 표 (홀드아웃) | `python -m pixelclean.eval.ablation --n 300 --noise 0.03 --split holdout` |
 | 이미지 E2E | `python -m pixelclean.eval.e2e --n 50` |
 | 합성 학습셋 (렌더 → OCR → 라벨) | `python -m pixelclean.data.synth.build --n 5000 --split train --out data/synth_v1.jsonl` |
-| 판별기 재학습 (MSR + 합성) | `python -m pixelclean.detect.filter.train_msr --with-synth 2000 --out models/stage2_lgbm.txt` |
+| 판별기 재학습 (MSR 창 + 절차적 합성, v3.1) | `PIXELCLEAN_MSR_WINDOWS=<창 폴더> python -m pixelclean.detect.filter.train_v3 --msr-dir <창 폴더> --out models/stage2_lgbm.txt --num-leaves 31 --lr 0.1` |
 | 문맥 모델 학습 (GPU 서버) | `bash scripts/gpu_run.sh setup / train / eval` |
 
 판별 모듈만 쓰기(OCR 없이): `from pixelclean.detect.pipeline import detect; detect(["DB_PASS=...\n담당자 010-0000-0000"])`.

@@ -41,9 +41,12 @@ def _join(a: TextLine, b: TextLine) -> TextLine:
     y0 = min(a.box[1], b.box[1])
     y1 = max(a.box[1] + a.box[3], b.box[1] + b.box[3])
     b_text, b_chars = b.text, b.char_boxes
-    if gap < -0.5 * cw and a.text[-1:] == b_text[:1]:
-        # 검출 박스가 겹치면 경계 문자를 양쪽이 다 읽는다 ("ghp_" + "_eNx…") — 중복을 버린다
-        b_text, b_chars = b_text[1:], b_chars[1:] if b_chars else None
+    if gap < -0.5 * cw:
+        # 검출 박스가 겹치면 경계 문자를 양쪽이 다 읽는다 ("ghp_" + "_eNx…", "postgr" + "gresql") — 겹친 폭만큼의 중복을 버린다
+        for k in range(min(4, max(1, round(-gap / cw) + 1), len(a.text), len(b_text)), 0, -1):
+            if a.text[-k:] == b_text[:k]:
+                b_text, b_chars = b_text[k:], b_chars[k:] if b_chars else None
+                break
     # 토큰 중간에서 끊긴 조각은 간격이 거의 없다. 여기에 공백을 넣으면 시크릿 정규식이 깨진다
     sep = " " if gap >= 0.35 * cw else ""
     chars = None
@@ -60,7 +63,9 @@ def join_fragments(lines: list[TextLine], max_gap_chars: float = 3.0) -> list[Te
         for i, prev in enumerate(out):
             gap = line.box[0] - (prev.box[0] + prev.box[2])
             cw = max(char_width(prev), char_width(line))
-            if _same_row(prev, line) and -cw <= gap <= max_gap_chars * cw:
+            # 검출 박스가 1글자 넘게 겹치는 조각도 같은 줄이다(실화면 dev ide_009: 겹침 23px, 글자 폭 21px라 끊겨서
+            # `connect("'postgr` + `gresql://…`의 스킴이 두 블록으로 갈렸다)
+            if _same_row(prev, line) and -2.5 * cw <= gap <= max_gap_chars * cw:
                 out[i] = _join(prev, line)
                 break
         else:

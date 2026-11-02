@@ -125,8 +125,9 @@ def make_sample(f: Fakes, kind: str | None = None, n_templates: int = 2, split: 
     chosen = f.r.sample(pool, k=min(n_templates, len(pool)))
     for tpl in (TEMPLATES[kind][i] for i in chosen):
         for raw in tpl:
-            if raw == "{pem}":  # 다중 라인 스팬: 라인마다 같은 타입 세그먼트
-                lines += [[(l, "private_key")] for l in f.private_key_lines()]
+            if raw == "{pem}":  # 다중 라인 스팬: 본문 라인마다 같은 타입 세그먼트. BEGIN·END 머리줄은 비밀이 아니다
+                pem = f.private_key_lines()   # (2026-10-27부터 정답에서 뺀다 — 실화면 평가셋 라벨·탐지 규칙과 같은 정의)
+                lines += [[(pem[0], None)]] + [[(l, "private_key")] for l in pem[1:-1]] + [[(pem[-1], None)]]
             else:
                 lines.append(_render_line(raw, f))
         lines.append([("", None)])

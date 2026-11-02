@@ -75,3 +75,25 @@ def read_candidates(path: Path, purpose: Purpose, limit: int = 0) -> tuple[list[
 
 def load_split(split: str, purpose: Purpose, limit: int = 0) -> tuple[list[Candidate], int]:
     return read_candidates(data_dir() / SPLIT_FILES[split], purpose, limit)
+
+
+# ---- 스트리밍 추출한 창 파일 (2026-10-27) ----
+# 원본 CSV(압축 해제 240MB)를 디스크에 둘 수 없어 Zenodo zip을 HTTP로 스트리밍하며 후보 주변 창(앞 800자·뒤 400자)만
+# <split>.jsonl.gz로 저장했다(data/analysis/v3/msr_stream.py). 위치 찾기는 위 locate()와 같다. 값은 여기서도 출력하지 않는다.
+WINDOW_FILES = {"train": "train.jsonl.gz", "val": "val.jsonl.gz", "test": "test.jsonl.gz", "wild": "test_wild.jsonl.gz"}
+_WINDOW_ROLE = {"train": "msr_issues_train", "val": "msr_issues_train", "test": "msr_issues_test", "wild": "msr_issues_wild"}
+
+
+def load_windows(split: str, purpose: Purpose, directory: Path | None = None, limit: int = 0) -> list[Candidate]:
+    import gzip
+    import json
+    check_role(_WINDOW_ROLE[split], purpose)
+    d = directory or Path(os.environ.get("PIXELCLEAN_MSR_WINDOWS", ""))
+    out = []
+    with gzip.open(d / WINDOW_FILES[split], "rt", encoding="utf-8") as fp:
+        for line in fp:
+            r = json.loads(line)
+            out.append(Candidate(r["text"], r["start"], r["end"], int(r["label"]), r.get("secret_type", "")))
+            if limit and len(out) >= limit:
+                break
+    return out

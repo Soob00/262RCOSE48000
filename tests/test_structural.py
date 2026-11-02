@@ -41,6 +41,22 @@ def test_fuzzy_keyword_survives_ocr_errors():
     ("임시 비밀번호는 {} 입니다", "password"),
     ("관리자 계정 admin / {} 로 들어가 보세요", "password"),
     ("PASSW0RD = {}", "password"),                      # OCR이 키워드를 틀려도
+    # 아래는 2026-10-25 실제 화면 dev 미탐 형식 (값은 난수)
+    ("localhost:5432:*:postgres:{}", "password"),        # .pgpass
+    ("아 그거 admin/{}", "password"),
+    ("관리자 페이지 계정은 admin {}", "password"),
+    ("+ curl -iu deploy:{} https://nexus.internal/repository/raw/", "password"),
+    ("$ docker login -u deploy -p {} registry.internal", "password"),
+    ("$ redis-cli -h cache.svc -a {} ping", "password"),
+    ("command: redis-server --requirepass {}", "password"),
+    ("$ mysql -h db.internal -u root -p'{}' app", "password"),
+    ("REGISTRY_PASSWORD {}", "password"),                # OCR이 칸 사이 공백을 하나로 줄였다
+    ("the staging password is {} btw", "password"),
+    ("adminPassword '{}'", "password"),
+    ("<MASTER_PASSWORD>{}</MASTER_PASSWORD>", "password"),
+    ("비번 {}임 ㅋㅋ 바꾸지마", "password"),               # 값에 붙은 조사
+    ("DB 비번도 바뀌었나요? 예전 거 {} 로는 안 붙어요", "password"),
+    ('비 밀 번 호:"{}",', "password"),                    # 터미널 전각 글자를 OCR이 띄움
 ])
 def test_slots_catch_formless_values(template, typ):
     pw = f.password()
@@ -64,6 +80,13 @@ def test_url_param_stops_at_ampersand():
     "tokenizer: bert-base",
     "DEBUG = True",
     "채널: #alerts",
+    "$ docker run -p 8080:80 nginx",                    # -p 포트
+    "image: postgres:16-alpine",
+    "root:x:0:0:root:/root:/bin/bash",
+    "drwxr-xr-x  2 root admin 4096 Oct 25 10:12 logs",
+    "deploy v1.2.3 to prod",
+    "the password is required",
+    "비밀번호 재설정은 https://id.example.com/reset2 에서",
 ])
 def test_placeholders_and_plain_words_are_not_candidates(text):
     assert find_structural_candidates(text) == []
@@ -77,3 +100,11 @@ def test_slot_of_classifies_missed_spans():
     assert slot_of("https://u:abc@h", 10) == "url"
     assert slot_of("비번 abc", 3) == "korean"
     assert slot_of("admin / abc", 8) == "pair"
+
+
+def test_sql_insert_password_column():
+    a, b = f.password(), f.password()
+    text = ("INSERT INTO users (id, username, password, role) VALUES\n"
+            f"(1, 'admin', '{a}', 'owner'),\n(2, 'ops' '{b}' 'read');")   # 두 번째 행은 OCR이 쉼표를 흘림
+    assert caught(text, a, "password") and caught(text, b, "password")
+    assert not caught(text, "owner")

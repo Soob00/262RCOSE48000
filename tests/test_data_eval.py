@@ -43,6 +43,15 @@ def test_multi_token_entity_becomes_one_span():
     assert ex.spans == [(0, 7, "address")]
 
 
+def test_kdpii_zenodo_record_format():
+    r = {"sentence": "새마을 8667-2735-3730-7로 해주세요. 키 180",
+         "PII_set": [{"form": "8667-2735-3730-7", "label": "QT_ACCOUNT_NUMBER", "begin": 4, "end": 20},
+                     {"form": "180", "label": "QT_LENGTH", "begin": 31, "end": 34}]}
+    ex = next(load("kdpii", [r], "evaluate"))
+    assert ex.spans == [(4, 20, "account")]
+    assert ex.text[4:20] == "8667-2735-3730-7"
+
+
 def test_unknown_label_is_loud_and_dropped_label_is_silent():
     with pytest.raises(KeyError):
         map_label("kdpii", "B-NOT_A_LABEL")
@@ -161,3 +170,28 @@ def test_pixel_metrics_and_kappa():
     assert pixel_scores([(0, 0, 10, 10)], [(-2, -1, 14, 12)])["iou_ge_0.3"] == 1.0  # 과대 마스킹 허용
     assert cohen_kappa(list("OOBBI"), list("OOBBI")) == 1.0
     assert cohen_kappa(list("OOOO") + list("BBBB"), list("OOBB") + list("OOBB")) == 0.0
+
+
+def test_evalset_label_finds_wrapped_value_and_ignores_others():
+    from pixelclean.data.evalset_label import label_image
+    from pixelclean.schema import TextLine
+    jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcDEFghiJKLmnoPQRstuVWXyz012345"
+    lines = [TextLine(text="DB_PASS=Summer@2024!", box=(0, 0, 200, 10)),
+             TextLine(text="Authorization: Bearer " + jwt[:40], box=(0, 20, 620, 10)),
+             TextLine(text=jwt[40:], box=(0, 40, 380, 10)),
+             TextLine(text="commit 1f3a9c0", box=(0, 60, 140, 10))]
+    values = {"v0": [("password", "Summer@2024!")], "v1": [("token", jwt)], "v2": [("password", "winter_77#")]}
+    boxes = label_image(lines, values)
+    assert [(b["span_id"], b["box"][1]) for b in boxes] == [("v0", 0), ("v1", 20), ("v1", 40)]
+    assert boxes[0]["box"][0] == 80.0   # "DB_PASS=" 8글자 뒤
+
+
+def test_evalset_label_short_wrapped_prefix_counts():
+    """카톡 말풍선: 'postgresql://'(짧은 앞조각)과 나머지가 다른 줄 — 앞조각을 합쳐야 80%를 넘는다."""
+    from pixelclean.data.evalset_label import label_image
+    from pixelclean.schema import TextLine
+    conn = "postgresql://jason64:Hello734#@10.0.3.17:27017/app"
+    lines = [TextLine(text="접속은 postgresql://", box=(0, 0, 230, 30)),
+             TextLine(text="jason64:Hello734#@10.0.3.17:27017/app 로", box=(0, 33, 520, 30))]
+    boxes = label_image(lines, {"v0": [("connection_string", conn)]})
+    assert sorted(b["box"][1] for b in boxes) == [0, 33]

@@ -46,7 +46,9 @@
 .venv/Scripts/python -m pixelclean.eval.ablation --n 300 --noise 0.03   # 텍스트 레벨 ablation 표
 .venv/Scripts/python -m pixelclean.eval.e2e --n 50             # 렌더→OCR→탐지 E2E (Edge + RapidOCR 필요)
 .venv/Scripts/python -m pixelclean.data.synth.build --n 5000 --out data/synth_v1.jsonl
-.venv/Scripts/python -m pixelclean.detect.filter.train_msr --with-synth 4000 --out models/stage2_lgbm.txt   # 기본 Stage 2 (MSR 실제 텍스트 + 합성)
+PIXELCLEAN_MSR_WINDOWS=<창 폴더> .venv/Scripts/python -m pixelclean.detect.filter.train_v3 --msr-dir <창 폴더> --out models/stage2_lgbm.txt --num-leaves 31 --lr 0.1   # 기본 Stage 2 v3.1 (2026-10-27, docs/MODEL_CARD.md)
+.venv/Scripts/python -m pixelclean.detect.filter.train_msr --with-synth 4000 --out models/stage2_v2.txt   # 이전 v2(36피처) 비교군
+.venv/Scripts/python -m pixelclean.cli mask shot.png               # 서버 없이 이미지 하나 가리기 (scan = 박스 JSON)
 .venv/Scripts/python -m pixelclean.detect.filter.train         # Stage 2 합성 전용 비교군 → models/stage2_synth_only.txt
 .venv/Scripts/python -m pixelclean.eval.msr --split test       # MSR 2026 벤치마크 — PIXELCLEAN_MSR_DIR 필요(저장소 밖)
 .venv/Scripts/python -m pixelclean.detect.model.train --train data/synth_v1.jsonl   # Stage 1 (GPU 권장)
@@ -58,6 +60,7 @@
 `PIXELCLEAN_DET_LIMIT`(OCR 검출 입력 최대 변), `PIXELCLEAN_BROWSER_CHANNEL`(msedge|chrome|chromium), `PIXELCLEAN_CORS`,
 `PIXELCLEAN_MSR_DIR`(MSR 2026 벤치마크 Data 폴더 — 실제 유출 값이 있어 저장소 밖에 두고 값은 출력하지 않는다),
 `PIXELCLEAN_STAGE2_CROSS`(Stage 2 cross-encoder 디렉터리 — 켜면 진위 판별을 LightGBM 대신 이 모델이 한다. MSR test F1 0.914).
+`PIXELCLEAN_MSR_WINDOWS`(MSR 창 파일 폴더 — `../data/analysis/v3/msr_stream.py`로 Zenodo에서 스트리밍 추출. 저장소 밖, 값 출력 금지).
 
 ## 구조 (저장소 루트 = 이 폴더, Python 패키지 = `pixelclean/`, 프론트 = `frontend/`(담당자 신규 작성, 비어 있음), 평가셋 = `evalset/`(git 제외), 테스트 = `tests/`)
 

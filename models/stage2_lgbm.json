@@ -1,0 +1,136 @@
+{
+ "features": "v3",
+ "n_features": 83,
+ "best_iteration": 883,
+ "train_sizes": {
+  "msr_train": 40593,
+  "msr_train_noisy": 40593,
+  "proc_train": 191916,
+  "tpl_train": 16554,
+  "msr_val": 5432,
+  "proc_holdout": 24511,
+  "tpl_holdout": 3655
+ },
+ "msr_noisy_used": 11989,
+ "noise": 0.03,
+ "params": {
+  "objective": "multiclass",
+  "num_class": 3,
+  "learning_rate": 0.1,
+  "num_leaves": 31,
+  "min_data_in_leaf": 30,
+  "feature_fraction": 0.8,
+  "bagging_fraction": 0.8,
+  "bagging_freq": 1,
+  "lambda_l2": 1.0,
+  "verbose": -1,
+  "num_threads": 8,
+  "seed": 7
+ },
+ "report": {
+  "msr_val": {
+   "0.2": {
+    "precision": 0.8199,
+    "recall": 0.901,
+    "f1": 0.8585,
+    "fpr": 0.0239,
+    "n": 5432,
+    "pos": 586
+   },
+   "0.3": {
+    "precision": 0.8339,
+    "recall": 0.8908,
+    "f1": 0.8614,
+    "fpr": 0.0215,
+    "n": 5432,
+    "pos": 586
+   },
+   "0.4": {
+    "precision": 0.8517,
+    "recall": 0.8823,
+    "f1": 0.8667,
+    "fpr": 0.0186,
+    "n": 5432,
+    "pos": 586
+   },
+   "0.5": {
+    "precision": 0.8688,
+    "recall": 0.8703,
+    "f1": 0.8696,
+    "fpr": 0.0159,
+    "n": 5432,
+    "pos": 586
+   }
+  },
+  "proc_holdout": {
+   "0.2": {
+    "precision": 0.9898,
+    "recall": 0.9935,
+    "f1": 0.9917,
+    "fpr": 0.0152,
+    "n": 24511,
+    "pos": 14670
+   },
+   "0.3": {
+    "precision": 0.9929,
+    "recall": 0.9918,
+    "f1": 0.9924,
+    "fpr": 0.0106,
+    "n": 24511,
+    "pos": 14670
+   },
+   "0.4": {
+    "precision": 0.9957,
+    "recall": 0.9899,
+    "f1": 0.9928,
+    "fpr": 0.0064,
+    "n": 24511,
+    "pos": 14670
+   },
+   "0.5": {
+    "precision": 0.9967,
+    "recall": 0.9882,
+    "f1": 0.9924,
+    "fpr": 0.0049,
+    "n": 24511,
+    "pos": 14670
+   }
+  },
+  "tpl_holdout": {
+   "0.2": {
+    "precision": 0.998,
+    "recall": 0.9996,
+    "f1": 0.9988,
+    "fpr": 0.0042,
+    "n": 3655,
+    "pos": 2474
+   },
+   "0.3": {
+    "precision": 0.9984,
+    "recall": 0.9996,
+    "f1": 0.999,
+    "fpr": 0.0034,
+    "n": 3655,
+    "pos": 2474
+   },
+   "0.4": {
+    "precision": 0.9984,
+    "recall": 0.9988,
+    "f1": 0.9986,
+    "fpr": 0.0034,
+    "n": 3655,
+    "pos": 2474
+   },
+   "0.5": {
+    "precision": 0.9992,
+    "recall": 0.9988,
+    "f1": 0.999,
+    "fpr": 0.0017,
+    "n": 3655,
+    "pos": 2474
+   }
+  }
+ },
+ "created": "2026-10-27T05:07:53",
+ "data": "MSR 2026 train(CC BY 4.0) + procedural synth(train split) + templates synth(train split)"
+}
