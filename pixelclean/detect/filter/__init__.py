@@ -85,7 +85,7 @@ def _symbol_secret(sp: Span, cand: str) -> bool:
 def _exempt_slot(sp: Span, cand: str) -> bool:
     from pixelclean.detect.rules.structural import _pw_shape
     rid = sp.rule_id or ""
-    if rid.startswith("layout-") or rid in ("ctx-neighbor", "ctx-chat"):
+    if rid.startswith("layout-") or rid in ("ctx-neighbor", "ctx-chat", "ctx-answer"):
         return True
     return rid in _PW_SLOTS and sp.type == "password" and _pw_shape(cand)
 

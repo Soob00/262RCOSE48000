@@ -167,3 +167,42 @@ def test_chat_rule_ignores_glued_punctuation_and_hash_prefix():
     # OCR이 문장 끝 '?'를 다음 단어에 붙여 읽은 커밋 해시·아이디, 한글에 붙은 해시 접두어는 비밀번호가 아니다 (v2 dev 오탐)
     lines = [L("이 커밋 맞죠?64cb6ae9-d", 0, 0), L("우리 동아리 공용 아이디 알지?serenity73으로 들어와", 0, 1), L("배포sha256:d", 0, 2)]
     assert _chat_rule_ids(lines) == []
+
+
+# ---- v3.8 ctx-answer: 비밀번호 질문 바로 뒤의 값 말풍선 (소문자+숫자) ----
+def _bubble(text: str, x: float, row: float) -> TextLine:
+    return TextLine(text=text, box=(x, row * H * 2.2, len(text) * CW, H))
+
+
+def test_lowercase_pw_answer_after_question_bubble():
+    pw = "panda7137"
+    lines = [_bubble("와이파이 비번 뭐였지?", 60, 0), _bubble(pw, 420, 1), _bubble("ㄳㄳ", 60, 2)]
+    assert masked(lines, pw)
+
+
+def test_lowercase_pw_answer_two_bubbles_below_english_question():
+    pw = "ocean4264"
+    lines = [_bubble("what's the pw for the jump host", 60, 0), _bubble("the new one", 60, 1), _bubble(pw, 60, 2)]
+    assert masked(lines, pw)
+
+
+def test_lone_id_without_password_question_is_not_masked():
+    lines = [_bubble("깃허브 초대 보냈어?", 60, 0), _bubble("genesis602", 420, 1)]
+    assert not masked(lines, "genesis602")
+
+
+def test_name_sentences_in_chat_are_not_passwords():
+    lines = [_bubble("ㅇㅋ 보냈어 레포 이름 team-api2024", 420, 0), _bubble("카페 와이파이는 KT_GiGA_5G_2F", 60, 1)]
+    assert not masked(lines, "team-api2024") and not masked(lines, "KT_GiGA_5G_2F")
+
+
+def test_password_sentence_still_masks_even_with_wifi_word():
+    pw = "Summer2024!!"
+    assert masked([_bubble(f"와이파이 비번 {pw} 이야", 60, 0)], pw)
+
+
+def test_uuid_fragment_after_password_mention_is_not_an_answer():
+    # 표 열 규칙(layout-colx)은 라벨 아래 값을 따로 잡는다 — 여기서는 ctx-answer만 본다 (v2 dev browser_083 오탐)
+    from pixelclean.detect.rules.structural import find_chat_answer_candidates
+    blocks = merge_lines([_bubble("비밀번호 재설정 링크를 보냈습니다", 60, 0), _bubble("bfed9cb9-bc7", 400, 1)])
+    assert find_chat_answer_candidates(blocks) == []
