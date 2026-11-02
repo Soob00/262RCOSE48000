@@ -60,7 +60,8 @@ PIXELCLEAN_MSR_WINDOWS=<창 폴더> .venv/Scripts/python -m pixelclean.detect.fi
 `PIXELCLEAN_DET_LIMIT`(OCR 검출 입력 최대 변), `PIXELCLEAN_BROWSER_CHANNEL`(msedge|chrome|chromium), `PIXELCLEAN_CORS`,
 `PIXELCLEAN_MSR_DIR`(MSR 2026 벤치마크 Data 폴더 — 실제 유출 값이 있어 저장소 밖에 두고 값은 출력하지 않는다),
 `PIXELCLEAN_STAGE2_CROSS`(Stage 2 cross-encoder 디렉터리 — 켜면 진위 판별을 LightGBM 대신 이 모델이 한다. MSR test F1 0.914).
-`PIXELCLEAN_MSR_WINDOWS`(MSR 창 파일 폴더 — `../data/analysis/v3/msr_stream.py`로 Zenodo에서 스트리밍 추출. 저장소 밖, 값 출력 금지).
+`PIXELCLEAN_MSR_WINDOWS`(MSR 창 파일 폴더 — `python -m pixelclean.data.msr_windows`로 원본 CSV에서 생성. 저장소 밖, 값 출력 금지),
+`PIXELCLEAN_OCR_THREADS`(OCR 추론 스레드, 기본 4 — 노트북 하이브리드 CPU에서 모든 코어보다 약 20% 빠름. 0 이하면 엔진 기본값).
 
 ## 구조 (저장소 루트 = 이 폴더, Python 패키지 = `pixelclean/`, 프론트 = `frontend/`(담당자 신규 작성, 비어 있음), 평가셋 = `evalset/`(git 제외), 테스트 = `tests/`)
 
