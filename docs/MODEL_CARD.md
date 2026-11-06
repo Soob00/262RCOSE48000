@@ -99,6 +99,10 @@ v3.x 피처는 뒤에만 덧붙이므로 앞부분을 잘라 옛 v3 모델도 �
 
 - **D1** `rules/__init__.py::_CONN_URL`(DB 밖 스킴), `_CONN` 사용자명 빈칸 허용. JDBC·ADO.NET 키=값 비밀번호는 출력 단계에서 타입만 connection_string(`pipeline._apply_policy`).
 - **D2** `filter._placeholder_conn` 호스트 조건(`_EXAMPLE_HOST`). 호스트 없는 약한 값은 `structural._value_at(weak_pw=)` — 정확한 비밀번호 키(`_weak_pw_key`: 퍼지 일치·단독 `pass`/`pw` 제외) + 리터럴(`literal_password_slot`)일 때만.
+  - OCR 관용(2026-11-06 추가): 키의 혼동 문자(`PASSW0RD`)·대소문자 섞임(`DB_PASSwORD`, `_`→공백 `MYSQL_ROOT PASSwoRD`)도 같은 키·대문자 환경변수 키로 본다(편집거리 퍼지는 여전히 안 씀).
+    '@'가 사라진 점 없는 호스트(`postgres://postgres:postgres0db:5432`)는 `rules._CONN_NO_AT_BARE`로 전체, 로컬 호스트면(`user:passwordalocalhost`) 예시값.
+    렌더 화면 확인(글꼴 4종 × 사례 34개, 내부용): D2 44/52 → 50/52. 남은 2: 키에 글자 삽입(`ROOT_FPASSwORD`), `localhost` 오인식으로 더 가림.
+    dev 253장 미탐·오탐 목록, 시크릿 없는 코드 3,000파일 스팬(584) 모두 변화 없음.
 - **D3** `filter.stage2` 마지막 분기 + 면제 경로의 `p > 0.8` 뒤집기. 리터럴 비밀번호 자리만, `reason="needs_review"`.
 - **D4** `rules.find_share_links` + `pipeline._apply_policy`. 응답 `reason` 필드(schema 1.2).
 - **처음 넓혔다가 좁힌 것**: 리터럴 조건 없이 약한 값·D3를 켜면 시크릿 없는 코드 3,000파일에서 마스킹 스팬이 584 → 697(+113, 전부 코드의 `password = username`·`kwargs[`·타입 주석·퍼지 키 `passed`). 조건을 넣고 584 → 584.

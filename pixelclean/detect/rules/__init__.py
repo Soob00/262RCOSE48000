@@ -102,6 +102,11 @@ _CONN_NO_AT = re.compile(
     r"(?<![A-Za-z0-9])(?:p[o0]stgres(?:q[l1I]?)?|mysq[l1I]?|mariadb|m[o0]ng[o0]db(?:\+ ?s ?rv)?|redis{1,2}|amqp[s5]?|mssql)"
     r"[:;]/{1,2}[^\s:;/@\"']+[:;][^\s/@\"':]{3,}?(?: [^\s/@\"':]{1,10}?){0,2}"   # OCR 공백 2개까지(`gksrmf_929 !! Q10.0.3.17`)
     r"\.(?:[A-Za-z][\w.\-]*|\d{1,3}(?:\.\d{1,3}){1,2}):\d{2,5}(?:/[\w.\-]*)?", re.I)   # IP 호스트·비밀번호 속 OCR 공백 1개
+# 같은 경우인데 호스트에 점이 없다(compose 서비스명 `postgres://postgres:postgres0db:5432/app`, 룰북 D2 — 렌더 확인 2026-11-06).
+# `사용자:X:포트`는 '@'가 없으면 URL 문법에 없는 꼴이라 X가 비밀번호+호스트다. X는 글자로 끝나야 한다(`h1:27017,h2:27017`은 숫자)
+_CONN_NO_AT_BARE = re.compile(
+    r"(?<![A-Za-z0-9])(?:p[o0]stgres(?:q[l1I]?)?|mysq[l1I]?|mariadb|m[o0]ng[o0]db(?:\+ ?s ?rv)?|redis{1,2}|amqp[s5]?|mssql)"
+    r"[:;]/{1,2}[^\s:;/@\"']+[:;][^\s/@\"':,]{3,}(?<=[A-Za-z]):\d{2,5}(?:/[\w.\-]*)?", re.I)
 
 
 def find_structural(text: str, block: int = 0) -> list[Span]:
@@ -114,7 +119,7 @@ def find_structural(text: str, block: int = 0) -> list[Span]:
                               rule_id="pem-block"))
     spans += [Span(block=block, start=m.start(), end=m.end(), type="connection_string",
                    confidence=0.9, source="rule", rule_id="conn-string") for m in _CONN.finditer(text)]
-    for rx in (_CONN_NO_AT, _CONN_URL):
+    for rx in (_CONN_NO_AT, _CONN_NO_AT_BARE, _CONN_URL):
         spans += [Span(block=block, start=m.start(), end=m.end(), type="connection_string", confidence=0.9, source="rule",
                        rule_id="conn-string") for m in rx.finditer(text)
                   if not any(min(m.end(), q.end) > max(m.start(), q.start) for q in spans)]

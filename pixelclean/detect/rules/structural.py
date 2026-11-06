@@ -224,12 +224,15 @@ _PW_KEYWORDS = frozenset(k for k, t in KEYWORDS.items() if t == "password")
 
 def _weak_pw_key(word: str) -> bool:
     """약한 값(D2)을 받을 만큼 분명한 비밀번호 키: 정확히 일치하는 키워드거나 복합어의 한 조각(`DB_PASS`, `adminPassword`).
-    퍼지 일치(`passed` → passwd)와 단독 `pass`·`pw`(주석 `# 1st pass: check …`)는 아니다."""
-    n = _norm(word)
+    퍼지 일치(`passed` → passwd)와 단독 `pass`·`pw`(주석 `# 1st pass: check …`)는 아니다.
+    OCR이 틀린 키는 혼동 문자 접기(`PASSW0RD`)와 구분자로만 나누기(`DB_PASSwORD` — camelCase로 자르면 passw·ord)까지만 본다
+    (실화면 렌더 D2 확인에서 `MYSQL_ROOT_PASSWORD=changeme`가 글꼴 4종 모두 미탐, 2026-11-06)."""
+    n = _norm(word).translate(_CONFUSION)
     if n in _PW_KEYWORDS and n not in ("pass", "pw"):
         return True
-    parts = _parts(word)
-    return len(parts) >= 2 and any(p in _PW_KEYWORDS for p in parts)
+    plain = [p for p in re.split(r"[_\-\s.]+", word.lower()) if p]
+    return any(len(parts) >= 2 and any(p.translate(_CONFUSION) in _PW_KEYWORDS for p in parts)
+               for parts in (_parts(word), plain))
 
 
 def literal_password_slot(text: str, s: int, e: int) -> bool:
@@ -248,7 +251,11 @@ def literal_password_slot(text: str, s: int, e: int) -> bool:
     if not m:
         return False
     key, before = m.group(1), prefix[:m.start(1)]
-    if key.upper() == key and re.search(r"[A-Z]", key) and not before.rstrip().endswith(("(", ",")):
+    letters = [c for c in key if c.isalpha()]
+    lower = sum(c.islower() for c in letters)
+    # OCR이 대문자 키에 소문자를 섞는다(`PASSwoRD`) — 소문자 2개·25%까지는 대문자 키로 본다(`Password`·`DBPass`는 아니다)
+    if letters and letters[0].isupper() and lower <= 2 and lower * 4 <= len(letters) \
+            and not before.rstrip().endswith(("(", ",")):
         return True   # 환경변수 `DB_PASSWORD=admin`, `PGPASSWORD=postgres psql …`
     if re.match(r"\s*[|=,)]| [a-z]", after):
         return False   # 타입 주석·기본값·인자(`password: bytes | str`, `password: str = None`, `password: bytes,`), 문장(`password: Available when …`)

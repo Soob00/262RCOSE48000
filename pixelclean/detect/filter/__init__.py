@@ -51,7 +51,9 @@ def _placeholder_conn(cand: str) -> bool:
     값(`password`·`admin`·`changeme`)이면 호스트가 로컬·예시일 때만 예시값(D2). `root:admin@prod-db.internal`은 가린다."""
     m = _CONN_USERINFO.search(cand)
     if not m:
-        return False
+        # OCR이 '@'를 a·0으로 읽었다(`user:passwordalocalhost:5432`, 실화면 dev terminal_041) — 로컬 호스트 앞을 비밀번호로 본다
+        m = re.search(r"://[^\s:/@]*:(\S+?)[a0]?(?:localhost|127\.0\.0\.1)(?=[:/]|$)", cand, re.I)
+        return bool(m) and m.group(1).lower() in _PLACEHOLDER_PW
     pw = m.group(2).lower()
     if re.fullmatch(r"<[^>]+>|\[[^\]]+\]|\$\{?\w+\}?|\*+|x{3,}|%\w+%|\{\{.*\}\}", pw):
         return True

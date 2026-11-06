@@ -81,6 +81,29 @@ def test_d2_non_values_in_password_slot_are_not_masked(text):
     assert masked(text) == [], masked(text)
 
 
+# OCR이 키를 틀린 꼴 — 렌더한 화면을 실제 OCR에 넣어 나온 그대로 (2026-11-06)
+@pytest.mark.parametrize("text,value", [
+    ("MYSQL_ROOT PASSwoRD=changeme", "changeme"),    # `_`→공백, 소문자 섞임
+    ("DB PASSwORD=admin", "admin"),
+    ("DB_PASSwORD=admin", "admin"),                   # camelCase로 자르면 passw·ord
+    ("REDIS PASSW0RD=1234", "1234"),                  # O→0
+    ("postgres://postgres:postgres0db:5432/postgres", "postgres://postgres:postgres0db:5432/postgres"),   # '@'→'0', 점 없는 호스트
+])
+def test_d2_weak_password_survives_ocr_errors_in_key(text, value):
+    assert masked(text) == [value], masked(text)
+
+
+@pytest.mark.parametrize("text", [
+    "Password = admin",                               # 대문자 키가 아니다 (코드 할당)
+    "redis://cache:6379/0",
+    "mongodb://h1:27017,hostb:27017/app",             # 다중 호스트 — '사용자:X:포트'가 아니다
+    "postgres://db:5432/app",
+    "DATABASE_URL=postgresql://user:passwordalocalhost:5432/app",   # '@'→'a'여도 로컬 호스트의 단어형 값은 예시값
+])
+def test_d2_ocr_tolerance_does_not_mask_non_credentials(text):
+    assert masked(text) == [], masked(text)
+
+
 # ---- D3: 비밀번호 자리를 판별기가 확률만 보고 내렸으면 가리되 "확인 필요" ----
 
 def test_d3_probability_downgrade_in_password_slot_is_masked_for_review():
