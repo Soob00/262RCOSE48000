@@ -57,9 +57,14 @@ v3.x 피처는 뒤에만 덧붙이므로 앞부분을 잘라 옛 v3 모델도 �
 | 항목 | 정책 | 이유 |
 | --- | --- | --- |
 | PEM 개인 키 | BEGIN·END 머리줄은 가리지 않고 본문만 | 머리줄엔 비밀이 없다. 실화면 정답 박스도 본문만 |
+| 자격증명 든 URL (v3.8.1 D1) | `user:비밀번호@host`가 있으면 스킴부터 URL 끝까지 전체 (DB·https·ftp·smb·ssh·git·ldap …, 사용자명 없는 `redis://:pw@`도) | 비밀번호 끝이 애매하고(`@`·`:` 포함, OCR `@`→`a`) 쪼개 가리면 꼬리가 남는다 |
 | JDBC·ADO.NET | 비밀번호 값만 (타입은 connection_string) | 팀 결정 2026-10-25 |
 | SSH 키 지문 `SHA256:…` | 가린다 | 미탐 최소화 원칙 + ScreenLeak 라벨 기준. docker digest·npm integrity·go.sum·커밋 해시는 가리지 않는다 |
 | 예시 값 | `XXXXXXXX`, `<TOKEN>`, `${VAR}`, `user:password@localhost` 등은 placeholder (가리지 않음) | 문서·예제 화면 오탐 |
+| 약한 비밀번호 (v3.8.1 D2) | 접속 문자열의 단어형 비밀번호(18개 목록)는 호스트가 `localhost`·`127.0.0.1`·`::1`·`example.*`·템플릿 자리일 때만 placeholder. 사설 IP·`.internal`·compose 서비스명은 가림. 호스트 없는 할당(`DB_PASSWORD=admin`)은 4자부터 후보 — 단 적어 둔 값(리터럴)일 때만 | 운영 호스트의 약한 비밀번호가 가장 위험하다 |
+| 비밀번호 자리 회색 판정 (v3.8.1 D3) | 비밀번호 자리 리터럴을 판별기가 확률만으로 placeholder·hash_or_id로 내리면 password로 남겨 가리고 `reason=needs_review` | 판별기 학습 분포(MSR)와 자리 증거가 어긋난다. 비용 비대칭 |
+| 문서 공유 링크 (v3.8.1 D4) | Google Docs·Sheets·Slides·Forms·Drive 링크 전체를 `hash_or_id` + `reason=share_link`(회색). 링크 속 토큰 파라미터는 가림. 제품 경로(full)에서만 | 공유가 목적인 경우가 많지만 한 번은 보게 한다 |
+| 범위 (v3.8.1) | `PIXELCLEAN_SCOPE=mvp`(기본)이면 개인정보 타입을 내지 않는다(규칙 코드는 그대로). `all`이면 낸다 | MVP = 개발 시크릿. 룰북 7절 |
 | 코드 식 | `token[:-1]`, `n.lower()`, `TensorProto.INT32` 등은 시크릿 아님 | IDE 화면 오탐 |
 | 개인정보 | 카드는 실제 묶음(4-4-4-4)·IIN·(묶음 또는 문맥), 전화는 01x·실제 지역번호, 13자리 무구분 주민번호는 문맥 필요 | 코드·데이터 숫자 오탐 (5만 조각에서 3,038 → 197) |
 
@@ -87,6 +92,30 @@ v3.x 피처는 뒤에만 덧붙이므로 앞부분을 잘라 옛 v3 모델도 �
   개발용 분할은 앞 문장 부호(`맞죠?64cb6ae9-d`)·해시 접두어(`sha256:`)를 걸러 0개로 맞췄다. test 분할 오탐 내용은 열어 보지 않았다.
 - v3.6의 이웃 문맥 규칙(`ctx-neighbor`)은 위 말풍선과 **가로로 겹칠 것**을 요구해서 좌우로 엇갈린 카톡 말풍선에서 동작하지 않았다(v3chat 단서 있음 8/8 미탐) — 추정, 미검증. v3.7 규칙은 위아래만 본다.
 - 한계: 영문 대화(영문 슬랙 등)는 대상이 아니다. v3chat·v3auto의 채팅은 실제 앱이 아니라 헤드리스 말풍선 렌더다.
+
+## 3-2. v3.8.1 (2026-11-06) — 룰북 v3.8.1 + 결정 D1~D4
+
+규칙·출력 정책만 바꿨다. 판별기 가중치는 그대로(v3.1). 룰북 [RULEBOOK_v3.8.1.pdf](RULEBOOK_v3.8.1.pdf), 결정 [DECISIONS_2026-11-04.md](DECISIONS_2026-11-04.md), 정책 테스트 `tests/test_policy.py`.
+
+- **D1** `rules/__init__.py::_CONN_URL`(DB 밖 스킴), `_CONN` 사용자명 빈칸 허용. JDBC·ADO.NET 키=값 비밀번호는 출력 단계에서 타입만 connection_string(`pipeline._apply_policy`).
+- **D2** `filter._placeholder_conn` 호스트 조건(`_EXAMPLE_HOST`). 호스트 없는 약한 값은 `structural._value_at(weak_pw=)` — 정확한 비밀번호 키(`_weak_pw_key`: 퍼지 일치·단독 `pass`/`pw` 제외) + 리터럴(`literal_password_slot`)일 때만.
+- **D3** `filter.stage2` 마지막 분기 + 면제 경로의 `p > 0.8` 뒤집기. 리터럴 비밀번호 자리만, `reason="needs_review"`.
+- **D4** `rules.find_share_links` + `pipeline._apply_policy`. 응답 `reason` 필드(schema 1.2).
+- **처음 넓혔다가 좁힌 것**: 리터럴 조건 없이 약한 값·D3를 켜면 시크릿 없는 코드 3,000파일에서 마스킹 스팬이 584 → 697(+113, 전부 코드의 `password = username`·`kwargs[`·타입 주석·퍼지 키 `passed`). 조건을 넣고 584 → 584.
+
+**평가** (같은 OCR, v3.8 = 커밋 `ddfd8d2`):
+
+| 데이터 | v3.8 | v3.8.1 | 성격 |
+| --- | --- | --- | --- |
+| v1 dev 46장 · 정답 88 | 미탐 1 · 오탐 박스 2.16% | 미탐 1 · 2.16% | 개발용 회귀 |
+| v2 dev 207장 · 정답 506 | 미탐 7 · 오탐 박스 3.12% | 미탐 7 · 3.12% · 확인 필요 0.005개/화면 | 개발용 회귀 |
+| 위 두 세트 박스 차이 | — | 17장: JDBC·ADO.NET 값 타입 변경 16(그중 1개 확인 필요), https URL 전체 가림 1, URL 속 `@host` 이메일 오탐 제거 1 | |
+| 시크릿 없는 코드·설정 3,000파일 (`../data/analysis/v3/nosecret_fp.py`, scope=all) | 마스킹 스팬 584 | **584** (mvp 범위면 374) | 오탐 회귀 |
+| v3auto 65장 (문서·대화, 사후 1회) | 미탐 13/67 · 오탐 박스 20.2% · 음성 화면 박스 4 | 미탐 13/67 · 20.6%(확인 필요 박스 1개 추가) · 4 — mvp 범위면 2.4% · 1 (개인정보 박스가 빠짐) | 결과를 보고 규칙을 고치지 않았다 |
+
+- dev에는 D1~D4가 겨냥한 형식(https 자격증명, 운영 호스트의 약한 비밀번호, 공유 링크)이 거의 없어 수치가 그대로다. 효과는 레드팀 실사용 세트(라벨이 D1~D4 기준, `REDTEAM_GUIDE.md`)에서 1회 잰다.
+- 2만 조각 오탐 코퍼스·KDPII·v4dev·pii_dev(`../pixelclean_external/`)는 이 기기에 없어 돌리지 않았다 → `scripts/run_v38_fp.sh` 방식으로 다시 확인 필요.
+- 한계: OCR이 `@`를 못 읽은 URL은 넷로크까지만 가린다. `password: password`(값 = 키 이름)·`your_password`·`pw: abcd`(단독 `pw`)는 가리지 않는다. 자격증명 URL 안에 공급자 토큰이 있으면(`https://oauth2:glpat-…@gitlab…`) URL이 세 박스(앞·토큰·뒤)로 나뉜다 — 빈틈 없이 붙어 있어 가림 범위는 같다.
 
 ## 4. 평가 (2026-10-28 갱신 — v3.4·v3.5·v3.6)
 

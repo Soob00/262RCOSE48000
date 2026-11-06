@@ -90,7 +90,9 @@ def analyze(image: np.ndarray, mode: Mode, preset: Preset) -> DetectResponse:
 @app.get("/health")
 def health() -> dict:
     from pixelclean.detect.filter import model_version
-    return {"ok": True, "ocr": state["ocr"].name, "stage1": bool(state["stage1"]), "model_version": model_version()}
+    from pixelclean.detect.pipeline import default_scope
+    return {"ok": True, "ocr": state["ocr"].name, "stage1": bool(state["stage1"]), "model_version": model_version(),
+            "scope": default_scope()}
 
 
 @app.post("/detect", response_model=DetectResponse)

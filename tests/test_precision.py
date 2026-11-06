@@ -9,7 +9,7 @@ from pixelclean.schema import AUX_TYPES
 
 
 def masked(text: str) -> list[str]:
-    return [text[sp.start:sp.end] for sp in detect([text], mode="full") if sp.type not in AUX_TYPES]
+    return [text[sp.start:sp.end] for sp in detect([text], mode="full", scope="all") if sp.type not in AUX_TYPES]
 
 
 @pytest.mark.parametrize("text", [

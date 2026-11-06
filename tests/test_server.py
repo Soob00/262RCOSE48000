@@ -26,6 +26,7 @@ class StubOcr:
 @pytest.fixture()
 def client(monkeypatch):
     monkeypatch.setattr(server, "load_engine", lambda name="auto": StubOcr())
+    monkeypatch.setenv("PIXELCLEAN_SCOPE", "all")   # 개인정보(전화번호)까지 계약을 확인한다 — 기본 mvp 범위는 test_policy.py
     with TestClient(server.app) as c:
         yield c
 

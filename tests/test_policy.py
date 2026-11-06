@@ -1,0 +1,128 @@
+"""룰북 v3.8.1(docs/RULEBOOK_v3.8.1.pdf) + 결정 D1~D4(docs/DECISIONS_2026-11-04.md)의 예시를 그대로 옮긴 정책 테스트.
+
+룰북을 바꾸면 이 파일도 같이 바꾼다. 값은 전부 룰북에 실린 가짜 값이다.
+"""
+import pytest
+
+from pixelclean.detect.pipeline import detect
+from pixelclean.schema import AUX_TYPES
+
+
+def spans(text: str, **kw):
+    return [(text[sp.start:sp.end], sp) for sp in detect([text], mode="full", **kw)]
+
+
+def masked(text: str, **kw) -> list[str]:
+    return [v for v, sp in spans(text, **kw) if sp.type not in AUX_TYPES]
+
+
+# ---- D1: user:pw@가 든 URL은 전체, 키=값은 값만 ----
+
+@pytest.mark.parametrize("text,url", [
+    ("postgres://app:Qw8!@prod-db:5432/app", None),
+    ("https://admin:Qw8!@jenkins.acme.io/job", None),
+    ("ftp://deploy:Qw8!x9@files.acme.io/upload", None),   # '@files.acme.io'가 이메일로 따로 잡히면 안 된다
+    ("redis://:Qw8!xT92pzab@cache:6379/0", None),          # 사용자명 없는 형식
+    ("DATABASE_URL=postgres://app:Qw8!@prod-db:5432/app", "postgres://app:Qw8!@prod-db:5432/app"),   # 키는 빼고 URL만
+])
+def test_d1_credential_url_is_masked_whole(text, url):
+    got = [(v, sp.type) for v, sp in spans(text) if sp.type not in AUX_TYPES]
+    assert got == [(url or text, "connection_string")], got
+
+
+@pytest.mark.parametrize("text,value", [
+    ("jdbc:mysql://db/app?user=root&password=Qw8!", "Qw8!"),
+    ("Server=db;User Id=sa;Password=Qw8!;", "Qw8!"),
+])
+def test_d1_key_value_masks_value_only(text, value):
+    got = [(v, sp.type) for v, sp in spans(text) if sp.type not in AUX_TYPES]
+    assert got == [(value, "connection_string")], got
+
+
+# ---- D2: 단어형 비밀번호는 로컬·예시 호스트일 때만 예시값, 호스트가 없으면 가림 ----
+
+@pytest.mark.parametrize("text", [
+    "postgres://user:<password>@prod-db",        # 템플릿 표시는 호스트와 무관하게 예시값
+    "postgres://user:password@localhost",
+    "postgres://user:password@db.example.com",
+    "  https://user:pass@host:port/path  (example)",   # 호스트·포트 자리가 글자 그대로인 문서 예시
+])
+def test_d2_example_values_are_gray(text):
+    assert masked(text) == [], masked(text)
+
+
+@pytest.mark.parametrize("text,value", [
+    ("postgres://root:admin@prod-db.internal", "postgres://root:admin@prod-db.internal"),   # 운영 호스트
+    ("mysql://root:changeme@10.0.3.12/app", "mysql://root:changeme@10.0.3.12/app"),         # 사설 IP도 운영
+    ("postgres://postgres:postgres@db:5432", "postgres://postgres:postgres@db:5432"),       # compose 서비스명
+    ("DB_PASSWORD=admin", "admin"),                                                          # 호스트 없음
+    ("DB_PASSWORD=1234", "1234"),
+    ("password: administrator", "administrator"),   # v3.8까지는 사전 단어라 후보에서 뺐다(test_structural) — D2로 가림
+    ("MYSQL_ROOT_PASSWORD: changeme", "changeme"),   # D2가 직접 든 약한 단어
+    ('password = "admin"', "admin"),                 # 코드라도 따옴표로 적어 둔 값은 리터럴
+])
+def test_d2_weak_password_on_real_host_or_no_host_is_masked(text, value):
+    assert masked(text) == [value], masked(text)
+
+
+@pytest.mark.parametrize("text", [
+    "password: true",
+    "password: required",
+    "password = None",
+    "password: string",
+    "The password is invalid.",
+    # 코드의 변수·식은 '적어 둔 값'이 아니다 — 약한 값 후보·D3 구제 둘 다 리터럴일 때만 (시크릿 없는 코드 오탐, 2026-11-06)
+    "    password = username",
+    "    conn = connect(host, password=passwd)",
+    "    password = kwargs[name]",
+    "    auth = (user, password)",
+])
+def test_d2_non_values_in_password_slot_are_not_masked(text):
+    assert masked(text) == [], masked(text)
+
+
+# ---- D3: 비밀번호 자리를 판별기가 확률만 보고 내렸으면 가리되 "확인 필요" ----
+
+def test_d3_probability_downgrade_in_password_slot_is_masked_for_review():
+    got = [(v, sp.type, sp.reason) for v, sp in spans("password: mypassword99") if sp.type not in AUX_TYPES]
+    assert got == [("mypassword99", "password", "needs_review")], got
+
+
+def test_d3_template_stays_gray():
+    assert masked("password: ${DB_PASSWORD}") == []
+
+
+# ---- D4: 문서 공유 링크는 안 가리고 근거 "공유 링크"로 표시 ----
+
+@pytest.mark.parametrize("link", [
+    "https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789/edit?usp=sharing",
+    "https://drive.google.com/drive/folders/1AbCdEfGhIjKlMnOpQrStUvWx",
+    "https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz012345/edit#gid=0",
+])
+def test_d4_share_link_is_gray_with_reason(link):
+    text = f"회의록 {link}"
+    got = spans(text)
+    assert [v for v, sp in got if sp.type not in AUX_TYPES] == []
+    assert [(v, sp.type) for v, sp in got if sp.reason == "share_link"] == [(link, "hash_or_id")], got
+
+
+def test_d4_token_parameter_inside_share_link_is_still_masked():
+    link = "https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789/edit?usp=sharing&token=Zx9Qw8Er7Ty6Ui5Op4As"
+    got = spans(link)
+    assert [v for v, sp in got if sp.type not in AUX_TYPES] == ["Zx9Qw8Er7Ty6Ui5Op4As"], got
+    assert any(sp.reason == "share_link" for _, sp in got)
+
+
+# ---- 룰북 5절: 가리지도 표시하지도 않는 것 ----
+
+def test_lone_hostname_is_not_masked():
+    # 엔트로피가 후보로 올리면 판별기가 hash_or_id(회색)로 내린다 — 가리지는 않는다
+    assert masked("prod-db-01.internal") == []
+
+
+# ---- 룰북 7절: 개인정보는 확장 범위 — MVP 범위에서는 내지 않는다 ----
+
+def test_pii_is_off_in_mvp_scope():
+    text = "연락처 010-2345-6789, 메일 kim.dev@acme.co.kr"
+    assert masked(text, scope="mvp") == []
+    assert sorted(masked(text, scope="all")) == sorted(["010-2345-6789", "kim.dev@acme.co.kr"])

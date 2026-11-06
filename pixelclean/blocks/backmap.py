@@ -36,7 +36,7 @@ def span_to_boxes(block: Block, span: Span, image_size: tuple[int, int] | None =
         boxes.append(DetectedBox(
             type=span.type, confidence=round(span.confidence, 4), source=span.source,
             box=(round(x0, 1), round(y0, 1), round(x1 - x0, 1), round(y1 - y0, 1)),
-            masked_by_default=span.type not in AUX_TYPES))
+            masked_by_default=span.type not in AUX_TYPES, reason=span.reason))
     return boxes
 
 

@@ -40,13 +40,23 @@ _PLACEHOLDER_PW = frozenset({"password", "passwd", "pass", "pwd", "secret", "cha
                              "your_password", "yourpassword", "mypassword", "pw", "xxx", "***", "<password>", "[password]"})
 
 
+# 룰북 v3.8.1 D2: 단어형 비밀번호를 예시값으로 봐도 되는 호스트 — 로컬·example.*·템플릿 자리. 문서 예시의 글자 그대로인
+# `host`·`hostname`(`https://user:pass@host:port/path`)도 템플릿 자리로 본다. 사설 IP·`.internal`·compose 서비스명(`db`)은 운영이다
+_EXAMPLE_HOST = re.compile(r"localhost|127\.0\.0\.1|\[?::1\]?|(?:[\w\-]+\.)*example(?:\.[a-z]{2,})+|<[^<>]+>|\$\{[^}]+\}|"
+                           r"\{\{[^}]+\}\}|host(?:name)?|your[\w\-.]*", re.I)
+
+
 def _placeholder_conn(cand: str) -> bool:
-    """문서·예제의 접속 문자열 `postgresql://user:password@localhost:5432/app` — 비밀번호 자리가 단어 'password' 같은 예시 값."""
+    """문서·예제의 접속 문자열 — 비밀번호 자리가 템플릿 표시(`<password>`·`${PW}`·`***`)면 호스트와 무관하게, 단어형 예시
+    값(`password`·`admin`·`changeme`)이면 호스트가 로컬·예시일 때만 예시값(D2). `root:admin@prod-db.internal`은 가린다."""
     m = _CONN_USERINFO.search(cand)
     if not m:
         return False
     pw = m.group(2).lower()
-    return pw in _PLACEHOLDER_PW or bool(re.fullmatch(r"<[^>]+>|\$\{?\w+\}?|\*+|x{3,}|%\w+%|\{\{.*\}\}", pw))
+    if re.fullmatch(r"<[^>]+>|\[[^\]]+\]|\$\{?\w+\}?|\*+|x{3,}|%\w+%|\{\{.*\}\}", pw):
+        return True
+    host = re.match(r"\s?(\[[^\]]*\]|[^\s:/?#]*)", cand[m.end():]).group(1)
+    return pw in _PLACEHOLDER_PW and bool(_EXAMPLE_HOST.fullmatch(host))
 
 
 # 값 자체에 예시 흔적이 있는가: 예시 단어·연속 문자·반복
@@ -196,9 +206,14 @@ def stage2(text: str, spans: list[Span], preset: str = "balanced", model_path: P
                 and sp.source != "model" and sp.confidence >= 0.95):
             # 접두어가 고정된 공급자 규칙은 형식 자체가 증거 — placeholder 여부만 본다
             g, p, _ = classify(text, sp.start, sp.end, model_path, sp.rule_id)
-            out.append(sp.model_copy(update={"type": "placeholder"}) if p > 0.8 else sp)
+            if p > 0.8 and (sp.type == "password" or (sp.rule_id == "conn-string" and _CONN_USERINFO.search(cand))):
+                # 룰북 v3.8.1 D3: 비밀번호 자리(자격증명 든 URL 포함)를 확률만 보고 예시값으로 내리지 않는다 — 가리되 확인 필요.
+                # 규칙으로 확실한 예시값(템플릿·로컬 호스트의 단어)은 위 _placeholder_conn·_HARD_PLACEHOLDER가 먼저 거른다
+                out.append(sp.model_copy(update={"reason": "needs_review"}))
+            else:
+                out.append(sp.model_copy(update={"type": "placeholder"}) if p > 0.8 else sp)
             continue
-        from pixelclean.detect.rules.structural import _codeish
+        from pixelclean.detect.rules.structural import _codeish, literal_password_slot
         key = re.search(r"([A-Za-z_][\w .\-]{0,40}?)\s*[\"']?\s*(?::=|[:=])\s*[\"'`]*$", text[text.rfind("\n", 0, sp.start) + 1:sp.start])
         if key and re.search(r"(?i)example|sample|dummy|fake|mock", key.group(1)):
             # 키 이름이 예시임을 밝힌 값(`API_KEY_SAMPLE: …`, `example_key=…`) — 형식 규칙이 아닌 후보만 (v3.5)
@@ -217,6 +232,11 @@ def stage2(text: str, spans: list[Span], preset: str = "balanced", model_path: P
             out.append(sp.model_copy(update={"confidence": round(max(g, 0.5), 4)}))
         elif i > p and _symbol_secret(sp, cand):
             out.append(sp.model_copy(update={"type": "password", "confidence": round(max(g, 0.5), 4)}))
+        elif sp.type == "password" and literal_password_slot(text, sp.start, sp.end):
+            # 룰북 v3.8.1 D3: 비밀번호 자리 값을 판별기가 확률만 보고 예시값·해시로 내렸다 → 비밀번호로 남겨 가리고 확인 필요로 표시.
+            # 판별기 주 학습 데이터(MSR)와 자리 증거가 어긋나는 곳이고, 틀렸을 때 비용이 비대칭이다(CLI mask에는 검수가 없다).
+            # 적어 둔 값(리터럴)일 때만 — 코드의 `password = username`·`kwargs[`는 판별기 판정을 따른다
+            out.append(sp.model_copy(update={"confidence": round(max(g, 0.05), 4), "reason": "needs_review"}))
         elif p >= i:
             out.append(sp.model_copy(update={"type": "placeholder", "confidence": round(p, 4)}))
         else:

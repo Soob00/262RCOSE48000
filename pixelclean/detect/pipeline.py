@@ -1,16 +1,17 @@
 """판별 모듈 진입점: 텍스트 블록 리스트 → 스팬 리스트. OCR·이미지에 의존하지 않는 순수 함수."""
 from __future__ import annotations
 
+import os
 import re
 from typing import Callable, Optional, Sequence, Union
 
 from pixelclean.detect.filter import stage2
-from pixelclean.detect.rules import _CONN, _CONN_NO_AT, find_pem_across_blocks, stage0
+from pixelclean.detect.rules import _CONN, _CONN_NO_AT, find_pem_across_blocks, find_share_links, stage0
 from pixelclean.detect.rules.structural import (find_chat_answer_candidates, find_chat_lone_candidates,
                                                find_layout_candidates, find_neighbor_context_candidates,
                                                match_keyword)
 from pixelclean.detect.rules.wrap import wrap_piece_ok
-from pixelclean.schema import AUX_TYPES, SECRET_TYPES, Block, Mode, Preset, Span, TextLine
+from pixelclean.schema import AUX_TYPES, PII_TYPES, SECRET_TYPES, Block, Mode, Preset, Scope, Span, TextLine
 
 # Stage 1 추론기 시그니처: (블록 텍스트 리스트, preset) → 블록별 스팬. 가중치가 없으면 None으로 두면 된다.
 Stage1Fn = Callable[[list[str], str], list[list[Span]]]
@@ -85,9 +86,40 @@ def merge_spans(spans: list[Span]) -> list[Span]:
     return merged
 
 
+def default_scope() -> Scope:
+    """룰북 v3.8.1 7절: MVP 동결판은 개발 시크릿만 낸다. 개인정보까지 보려면 PIXELCLEAN_SCOPE=all."""
+    return "all" if os.environ.get("PIXELCLEAN_SCOPE", "mvp").lower() == "all" else "mvp"
+
+
+# JDBC 쿼리·ADO.NET 연결 문자열의 키=값 비밀번호 — 범위는 값만, 타입은 접속 문자열 (룰북 v3.8.1 D1, MODEL_CARD 2026-10-25 결정)
+_KV_CONN = re.compile(r"(?i)jdbc:[a-z0-9]+:|(?:^|;)\s*(?:server|data source|host|address)\s*=[^;]*;")
+
+
+def _apply_policy(texts: list[str], spans: list[Span], scope: Scope, share_links: bool) -> list[Span]:
+    """판별이 끝난 스팬에 룰북 출력 정책을 적용한다: 범위(개인정보), JDBC·ADO.NET 타입, D4 공유 링크."""
+    links = {i: find_share_links(t) for i, t in enumerate(texts)} if share_links else {}
+    out = []
+    for sp in spans:
+        if scope == "mvp" and sp.type in PII_TYPES:
+            continue
+        # 공유 링크 안의 후보(문서 ID를 엔트로피가 잡은 것 등)는 링크 박스 하나로 바꾼다. 링크 속 토큰·서명 파라미터 값은 그대로 가린다
+        if any(a <= sp.start and sp.end <= b for a, b in links.get(sp.block, ())) and \
+                not (sp.rule_id == "struct-url" and sp.type in SECRET_TYPES):
+            continue
+        if sp.type == "password" and (sp.rule_id or "").startswith("struct-"):
+            text = texts[sp.block]
+            if _KV_CONN.search(text[text.rfind("\n", 0, sp.start) + 1:sp.start]):
+                sp = sp.model_copy(update={"type": "connection_string"})
+        out.append(sp)
+    out += [Span(block=i, start=a, end=b, type="hash_or_id", confidence=0.9, source="rule", rule_id="share-link",
+                 reason="share_link") for i, rng in links.items() for a, b in rng]
+    return sorted(out, key=lambda s: (s.block, s.start))
+
+
 def detect(blocks: Sequence[Union[Block, str]], mode: Mode = "full", preset: Preset = "balanced",
-           stage1: Optional[Stage1Fn] = None) -> list[Span]:
-    """mode가 ablation 플래그다: rules | rules+entropy | rules+struct | rules+ai | full(= 전부 + Stage 2)."""
+           stage1: Optional[Stage1Fn] = None, scope: Optional[Scope] = None) -> list[Span]:
+    """mode가 ablation 플래그다: rules | rules+entropy | rules+struct | rules+ai | full(= 전부 + Stage 2).
+    scope: mvp(개발 시크릿만) | all(개인정보 포함). None이면 PIXELCLEAN_SCOPE(기본 mvp)."""
     blocks = [_normalize_block(b) for b in blocks]
     texts = [b if isinstance(b, str) else b.text for b in blocks]
     use_entropy = mode in ("rules+entropy", "full")
@@ -112,7 +144,8 @@ def detect(blocks: Sequence[Union[Block, str]], mode: Mode = "full", preset: Pre
         result += extend_wrapped(text, candidates, next_line=not geometric)
     if geometric:
         result = continue_wrapped_lines(list(blocks), result)
-    return result
+    # D4는 제품 경로(full)에서만 — ablation의 룰 행은 규칙 그대로의 출력을 잰다
+    return _apply_policy(texts, result, scope or default_scope(), share_links=mode == "full")
 
 
 # OCR은 긴 토큰 안의 '_'를 공백으로 읽고(JWT 서명부 `L9WXuHM_G1cON` → `L9WXuHM G1cON`), 줄바꿈된 값은 다음 줄로 넘어간다.

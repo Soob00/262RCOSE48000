@@ -1,4 +1,4 @@
-# 파트 간 계약 (schema_version 1.1)
+# 파트 간 계약 (schema_version 1.2)
 
 모델(AI-A·AI-B) · 백엔드 · 프론트엔드가 주고받는 것의 단일 기준 문서. 여기를 바꾸면 `schema_version`을 올린다.
 
@@ -36,11 +36,11 @@
 ### `POST /detect` (multipart: `image`, `preset`, `mode`)
 ```json
 {
-  "schema_version": "1.1",
+  "schema_version": "1.2",
   "model_version": "rules-only",
   "boxes": [
     {"id": "b0", "span_id": "s0", "type": "token", "confidence": 0.95, "box": [x, y, w, h],
-     "source": "rule", "masked_by_default": true}
+     "source": "rule", "masked_by_default": true, "reason": null}
   ],
   "latency_ms": {"ocr": 0, "detect": 0, "total": 0},
   "image_size": [width, height]
@@ -48,6 +48,11 @@
 ```
 - `span_id`: 줄바꿈으로 나뉜 한 스팬의 박스들은 같은 `span_id`를 갖는다. **프론트는 마스킹 켜기/끄기를 `span_id` 단위로 한다.**
 - `source`: `rule | model | both`.
+- `reason` (1.2, 선택): 박스의 근거. 룰북 v3.8.1.
+  - `needs_review`: D3. 비밀번호 자리 값을 판별기가 확률만 보고 예시값·해시로 봤다. **가린 상태(`masked_by_default: true`)로 오고, 프론트는 확실한 박스와 다르게(점선·"확인 필요" 배지) 보여 준다.**
+  - `share_link`: D4. 문서 공유 링크(Google Docs·Sheets·Slides·Forms·Drive). 타입은 `hash_or_id`(회색, 안 가림)이고, 프론트는 표시명을 "공유 링크"로 바꾼다.
+  - `null`: 근거 표시 없음. 1.1 클라이언트는 이 필드를 무시해도 동작이 같다.
+- 범위: 서버는 `PIXELCLEAN_SCOPE`(`mvp` 기본 = 개발 시크릿만, `all` = 개인정보 포함)에 따라 개인정보 박스를 낸다. `/health`의 `scope`로 확인한다.
 - 에러: non-2xx + `{"detail": "..."}`. 413(용량·해상도), 400(디코드 실패), 422(파라미터).
 
 ### `POST /eval/batch` (multipart: `images[]`, `preset`, `mode`)
@@ -62,7 +67,7 @@
 `unmasked`/`deleted`는 오탐 신호, `manual_added`는 미탐 신호다.
 
 ### `GET /health`
-`{"ok": true, "ocr": "...", "stage1": false, "schema_version": "1.1", "model_version": "..."}`
+`{"ok": true, "ocr": "...", "stage1": false, "model_version": "...", "scope": "mvp"}`
 
 ## 3. 프리셋 (AI-A 소유 → 백엔드)
 
@@ -108,7 +113,7 @@ JSONL, 한 줄 = 한 화면:
 - `screen_kind`: `terminal | ide | devtools | error_page | chat | admin | other`
 - `conditions`: `dark`, `wrapped`(줄바꿈 분리), `occluded`(부분 가림), `recompressed`
 - `text`: 주석자가 넣은 가짜 원문 값. "OCR 오류 시크릿 재현율"을 재는 데 필요하다. 평가셋은 가짜 값이므로 저장해도 된다.
-- 규칙 상세는 `docs/labeling_guide.md`.
+- 규칙 상세는 `docs/RULEBOOK_v3.8.1.pdf`(무엇을 가리나)와 `docs/REDTEAM_GUIDE.md` 4절(박스 범위·타입).
 - 평가셋은 git에 넣지 않는다(`/evalset/` ignore). 비공개 드라이브에 둔다.
 
 ## 7. 실험 기록

@@ -10,7 +10,7 @@ from pixelclean.detect.rules.structural import find_structural_candidates
 from pixelclean.schema import Span
 
 # 후보 생성 규칙·줄바꿈 잇기·판별 보정의 버전. 응답·로그의 model_version 앞에 붙는다(판별기 가중치와 따로 바뀐다)
-RULES_VERSION = "rules-v3.8"
+RULES_VERSION = "rules-v3.8.1"
 
 # OCR은 "-----"를 "-"나 "—"로 줄여 읽는다. 대시 개수에 관대하게 잡는다.
 _DASH = r"[-–—_~]+"
@@ -26,9 +26,17 @@ _CONN = re.compile(
     r"am[qg]p[s5]?|m[s5]{2}q[l1I]|[s5]q[l1I]server|jdbc:[a-z0-9]+)"
     # 사용자명 뒤 OCR 공백(`skinnerpeter :Master…`), 비밀번호 속 공백 뒤 숫자 조각(`Korea 462!l@…`)도 허용 (2026-10-28)
     # 비밀번호 속 '@'(`seoul@229*@prod-db…`): 비밀번호 칸은 '@'까지 먹고 되돌아가 마지막 '@'에서 호스트를 시작한다
-    r"[:;]/{1,2}[^\s:;/@\"']+\s?[:;][^\s\"']+(?: [^\sA-Za-z@\"'][^\s\"']{0,8})*\s?@\s?[^\s\"'<>@]+"
+    # 사용자명은 비어도 된다: `redis://:비밀번호@cache:6379` (룰북 v3.8.1 D1)
+    r"[:;]/{1,2}[^\s:;/@\"']*\s?[:;][^\s\"']+(?: [^\sA-Za-z@\"'][^\s\"']{0,8})*\s?@\s?[^\s\"'<>@]+"
     # OCR이 호스트의 '.' 뒤에 공백을 넣는다(`@db. internal:5432/app`, 실화면 dev 2건) — 점 뒤 공백 + 호스트 조각만 잇는다
     r"(?:(?<=\.)\s(?=[a-z][a-z0-9-]*[.:/])[^\s\"'<>]+)?", re.I)
+
+# 룰북 v3.8.1 D1: DB 밖 스킴(https·ftp·smb·ssh·git·ldap …)도 `user:비밀번호@host`가 들어 있으면 URL 전체를 접속 문자열로 본다.
+# 비밀번호 칸에 '/'를 허용하지 않는다 — `http://localhost:3000/users/@alice` 같은 경로 속 '@'를 자격증명으로 읽지 않게.
+# 사용자명은 비어도 된다(`redis://:pw@cache`는 DB 스킴이라 위 _CONN, 여기서는 `https://:pw@host`)
+_CONN_URL = re.compile(
+    r"(?<![A-Za-z0-9])(?:https?|s?ftps?|smb|cifs|ssh|svn|git|wss?|ldaps?|rsync|davs?)://"
+    r"[\w.\-%]{0,40}:[^\s/\"'<>]+@[A-Za-z0-9\[][^\s\"'<>@]*", re.I)
 
 
 # 공급자 접두어 키에서 OCR이 구분자 `_`·`-`를 공백·점·엔대시로 읽은 경우(`sk_live Payj…`, `ghp.Ime5…`, `xoxb 6820…`).
@@ -106,10 +114,22 @@ def find_structural(text: str, block: int = 0) -> list[Span]:
                               rule_id="pem-block"))
     spans += [Span(block=block, start=m.start(), end=m.end(), type="connection_string",
                    confidence=0.9, source="rule", rule_id="conn-string") for m in _CONN.finditer(text)]
-    spans += [Span(block=block, start=m.start(), end=m.end(), type="connection_string", confidence=0.9, source="rule",
-                   rule_id="conn-string") for m in _CONN_NO_AT.finditer(text)
-              if not any(min(m.end(), q.end) > max(m.start(), q.start) for q in spans)]
+    for rx in (_CONN_NO_AT, _CONN_URL):
+        spans += [Span(block=block, start=m.start(), end=m.end(), type="connection_string", confidence=0.9, source="rule",
+                       rule_id="conn-string") for m in rx.finditer(text)
+                  if not any(min(m.end(), q.end) > max(m.start(), q.start) for q in spans)]
     return spans
+
+
+# 룰북 v3.8.1 D4: 문서 공유 링크(Google Docs·Sheets·Slides·Forms, Drive 파일·폴더). 스킴부터 공백·따옴표까지
+_SHARE_LINK = re.compile(
+    r"(?:https?://)?(?:docs\.google\.com/(?:document|spreadsheets|presentation|forms)/d/(?:e/)?[\w\-]{10,}"
+    r"|drive\.google\.com/(?:file/d/[\w\-]{10,}|drive/(?:u/\d+/)?folders/[\w\-]{10,}|open\?id=[\w\-]{10,}))"
+    r"[^\s\"'<>]*")
+
+
+def find_share_links(text: str) -> list[tuple[int, int]]:
+    return [(m.start(), m.end()) for m in _SHARE_LINK.finditer(text)]
 
 
 def find_pem_across_blocks(texts: list[str]) -> list[Span]:

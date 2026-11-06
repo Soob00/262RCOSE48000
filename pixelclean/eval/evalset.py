@@ -19,7 +19,7 @@ from PIL import Image
 
 from pixelclean.blocks.backmap import spans_to_boxes
 from pixelclean.blocks.merge import merge_lines
-from pixelclean.detect.pipeline import detect
+from pixelclean.detect.pipeline import default_scope, detect
 from pixelclean.eval.metrics import OVERLAP, box_coverage, box_iou
 from pixelclean.ocr.engine import load_engine, run_ocr
 from pixelclean.schema import SECRET_TYPES
@@ -30,6 +30,8 @@ def main() -> None:
     ap.add_argument("--dir", type=Path, default=Path("evalset"))
     ap.add_argument("--split", default="dev", choices=["dev", "test", "all"])
     ap.add_argument("--modes", default="rules,rules+entropy,rules+struct,full")
+    ap.add_argument("--scope", default=default_scope(), choices=["mvp", "all"],
+                    help="mvp = 개발 시크릿만(기본, PIXELCLEAN_SCOPE), all = 개인정보 박스도 낸다 — 오탐 박스 수가 달라진다")
     args = ap.parse_args()
     modes = args.modes.split(",")
     engine = load_engine("auto")
@@ -38,7 +40,8 @@ def main() -> None:
     miss = {m: Counter() for m in modes}
     miss_kind = {m: Counter() for m in modes}
     pred_n, fp_n, zero_leak, neg_boxes = Counter(), Counter(), Counter(), Counter()
-    n_img = n_neg = 0
+    review_n, link_gray, link_masked = Counter(), Counter(), Counter()   # 룰북 v3.8.1 D3 경고 피로 · D4 회색 표시율
+    n_img = n_neg = link_n = 0
     ocr_ms = []
     for js in sorted(args.dir.glob("*.json")):
         if js.name == "manifest.jsonl":
@@ -61,8 +64,15 @@ def main() -> None:
         for _, typ in spans:
             gold_n[typ] += 1
             kind_n[kind] += 1
+        links = [tuple(b["box"]) for b in ann["boxes"] if b["type"] == "share_link"]   # D4 정답(라벨 전용 타입)
+        link_n += len(links)
         for m in modes:
-            rects = [b.box for b in spans_to_boxes(blocks, detect(blocks, mode=m), size) if b.masked_by_default]
+            out = spans_to_boxes(blocks, detect(blocks, mode=m, scope=args.scope), size)
+            rects = [b.box for b in out if b.masked_by_default]
+            review_n[m] += sum(b.reason == "needs_review" for b in out)
+            gray_links = [b.box for b in out if b.reason == "share_link"]
+            link_gray[m] += sum(box_coverage(g, gray_links) >= OVERLAP for g in links)
+            link_masked[m] += sum(any(box_iou(p, g) > 0 for p in rects) for g in links)
             leaks = 0
             for (_, typ), boxes in spans.items():
                 if any(box_coverage(g, rects) < OVERLAP for g in boxes):
@@ -86,10 +96,16 @@ def main() -> None:
     for m in modes:
         n_miss = sum(miss[m].values())
         rows[m] = {"miss_rate": n_miss / max(1, total), "zero_leak": zero_leak[m] / max(1, n_img),
-                   "fp_box_rate": fp_n[m] / max(1, pred_n[m]), "neg_boxes": neg_boxes[m]}
+                   "fp_box_rate": fp_n[m] / max(1, pred_n[m]), "neg_boxes": neg_boxes[m],
+                   "needs_review_per_image": review_n[m] / max(1, n_img),
+                   "share_link_gray": link_gray[m], "share_link_masked": link_masked[m], "share_link_gold": link_n}
         cells = [m, f"{rows[m]['miss_rate']:.1%}", f"{rows[m]['zero_leak']:.1%}", f"{rows[m]['fp_box_rate']:.1%}", str(neg_boxes[m])]
         cells += [f"{miss[m][t]}/{gold_n[t]}" for t in types] + [f"{miss_kind[m][k]}/{kind_n[k]}" for k in kinds]
         print("| " + " | ".join(cells) + " |")
+    print(f"\nscope={args.scope} · 확인 필요(D3) 박스/화면: " + ", ".join(f"{m} {review_n[m] / max(1, n_img):.2f}" for m in modes))
+    if link_n:
+        print(f"공유 링크(D4) 정답 {link_n}개 — 회색 표시: " + ", ".join(f"{m} {link_gray[m]}" for m in modes)
+              + " · 잘못 가림: " + ", ".join(f"{m} {link_masked[m]}" for m in modes))
     print(f"\nOCR ms p50={sorted(ocr_ms)[len(ocr_ms) // 2]:.0f}" if ocr_ms else "")
     print("주의: 정답 박스는 자동 라벨(OCR 기반)이다. missing.tsv의 값은 박스가 없어 집계에서 빠져 있다 — 미탐률이 낙관적일 수 있다.")
     with Path("runs.jsonl").open("a", encoding="utf-8") as fh:

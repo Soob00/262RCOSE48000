@@ -67,6 +67,10 @@ _KO_WORD = re.compile(r"[가-힣]{1,8}")
 _QUOTES = "\"'`“”‘’"
 _VALUE = re.compile(r"[^\s\"'`“”‘’]+")  # 비밀번호에는 괄호·&·, 가 들어갈 수 있다 — 공백·따옴표에서만 끊는다
 _SCHEME_WORDS = frozenset({"bearer", "basic", "token", "digest", "true", "false", "none", "null"})
+# 비밀번호 자리에 오지만 값이 아닌 단어: 스키마 타입·필수 여부·불리언·가림 표시 (weak_pw 후보에서 뺀다)
+_NON_VALUES = frozenset({"nil", "undefined", "required", "optional", "string", "str", "text", "number", "integer", "int",
+                         "boolean", "bool", "object", "hidden", "masked", "redacted", "empty", "yes", "no", "on", "off",
+                         "n/a", "unset", "changed", "invalid", "incorrect", "expired", "field", "input", "value"})
 _PLACEHOLDER = re.compile(r"^(?:<[^>]*>|\{\{?[^}]*\}?\}|\$\{[^}]+\}|\$(?-i:[A-Z_][A-Z0-9_]*|[a-z_][a-z0-9_]*)(?![A-Za-z0-9])|%[A-Za-z_]+%|"
                           r"\*{3,}|x{4,}|\.{3,}|_+|-+|•+|"
                           r"your[_\-]?|example|sample|dummy|changeme|redacted|todo|insert|replace|placeholder|none|null)",
@@ -215,7 +219,48 @@ def _secretish(v: str) -> bool:
     return _pw_shape(v) or (len(v) >= 12 and _classes(v) >= 2 and not re.fullmatch(r"[A-Za-z]+(?:[ _-][A-Za-z]+)*", v))
 
 
-def _value_at(text: str, pos: int, url_context: bool = False, allow_space: bool = False) -> tuple[int, int] | None:
+_PW_KEYWORDS = frozenset(k for k, t in KEYWORDS.items() if t == "password")
+
+
+def _weak_pw_key(word: str) -> bool:
+    """약한 값(D2)을 받을 만큼 분명한 비밀번호 키: 정확히 일치하는 키워드거나 복합어의 한 조각(`DB_PASS`, `adminPassword`).
+    퍼지 일치(`passed` → passwd)와 단독 `pass`·`pw`(주석 `# 1st pass: check …`)는 아니다."""
+    n = _norm(word)
+    if n in _PW_KEYWORDS and n not in ("pass", "pw"):
+        return True
+    parts = _parts(word)
+    return len(parts) >= 2 and any(p in _PW_KEYWORDS for p in parts)
+
+
+def literal_password_slot(text: str, s: int, e: int) -> bool:
+    """비밀번호 자리 값이 코드의 변수·식이 아니라 적어 둔 값(리터럴)인가 — 룰북 D2(약한 값 후보)·D3(판별기 구제)의 조건.
+    따옴표 값, URL 파라미터, 대문자 환경변수 키(`DB_PASSWORD=admin`), YAML·라벨의 쌍점(`password: admin`), 줄 맨 앞·`;` 뒤의
+    붙여 쓴 `=`(.env·ini·ADO.NET)만. 코드의 `password = username`, `f(password=passwd)`, `kwargs[`는 아니다
+    (시크릿 없는 코드 3,000파일에서 이 조건 없이 약한 값·D3를 켜면 마스킹 스팬 +113, 2026-11-06)."""
+    v = text[s:e]
+    if re.search(r"[\[\](){},\s]", v) or _codeish(v.strip("\"'`")) or _norm(v) in _PW_KEYWORDS:
+        return False   # 식·식별자, 그리고 `password=password`(변수 전달)·`password: password`(문서 예시)
+    after = text[e:e + 3]
+    prefix = text[text.rfind("\n", 0, s) + 1:s]
+    if re.search(r"[?&][\w\-]+=$", prefix):
+        return True
+    m = re.search(r"([A-Za-z_][\w.\-]*)([\"']?)(\s*)([:=])(\s*)([\"']?)$", prefix)
+    if not m:
+        return False
+    key, before = m.group(1), prefix[:m.start(1)]
+    if key.upper() == key and re.search(r"[A-Z]", key) and not before.rstrip().endswith(("(", ",")):
+        return True   # 환경변수 `DB_PASSWORD=admin`, `PGPASSWORD=postgres psql …`
+    if re.match(r"\s*[|=,)]| [a-z]", after):
+        return False   # 타입 주석·기본값·인자(`password: bytes | str`, `password: str = None`, `password: bytes,`), 문장(`password: Available when …`)
+    if before[-1:] and before[-1] in _QUOTES and not m.group(2) and after[:1] and after[0] in _QUOTES:
+        return False   # 문자열 하나 `"passwd:gecos"` — 키:값이 아니라 이름이다
+    if m.group(6) or m.group(4) == ":":
+        return True
+    return not m.group(3) and not m.group(5) and re.fullmatch(r"(?:.*;)?\s*(?:export\s+)?", before) is not None
+
+
+def _value_at(text: str, pos: int, url_context: bool = False, allow_space: bool = False,
+              weak_pw: bool = False) -> tuple[int, int] | None:
     if pos < len(text) and text[pos] in _QUOTES:     # -p'값', password '값'
         pos += 1
     m = _VALUE.match(text, pos)
@@ -258,6 +303,16 @@ def _value_at(text: str, pos: int, url_context: bool = False, allow_space: bool 
                     and _pw_shape(joined) and re.search(r"\d", joined) and len(v) >= 2:
                 e = m2.end()
                 v = text[s:e]
+    if weak_pw:
+        # 룰북 v3.8.1 D2: 호스트가 없는 비밀번호 할당(`DB_PASSWORD=admin`, `password=1234`)은 약한 값도 가린다 — 길이 4부터,
+        # 사전 단어·한 종류 문자도 후보. 값이 아닌 자리 표시(`password: true`, `password: string`)만 뺀다
+        # `changeme`는 룰북 D2가 직접 든 약한 단어 — 템플릿 표시 목록(_PLACEHOLDER)에 있어도 호스트가 없으면 가린다
+        if len(v) < 4 or _HANGUL.search(v) or (_PLACEHOLDER.match(v) and v.lower() != "changeme") \
+                or v.lower() in _SCHEME_WORDS | _NON_VALUES:
+            return None
+        if literal_password_slot(text, s, e):
+            return s, e
+        # 코드의 변수·식이면 아래 기존 문턱으로 본다
     if len(v) < MIN_VALUE_LEN or _HANGUL.search(v) or _PLACEHOLDER.match(v) or v.lower() in _SCHEME_WORDS:
         return None
     if " " not in v:
@@ -321,7 +376,8 @@ def find_structural_candidates(text: str, block: int = 0) -> list[Span]:
         in_url = m.start() > 0 and text[m.start() - 1] in "?&"   # ?token=X&y → 값은 & 앞까지
         strong = _is_strong_kw(m.group())
         for pos, slot in _after_keyword(text, m.start(), m.end(), strong):
-            v = _value_at(text, pos, url_context=in_url, allow_space=typ == "password")
+            v = _value_at(text, pos, url_context=in_url, allow_space=typ == "password",
+                          weak_pw=typ == "password" and (slot == "assign" or in_url) and _weak_pw_key(m.group()))
             if not v:
                 continue
             val = text[v[0]:v[1]]

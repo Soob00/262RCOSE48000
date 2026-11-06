@@ -76,7 +76,6 @@ def test_url_param_stops_at_ampersand():
     "secret: <your-secret>",
     "token = ${GITHUB_TOKEN}",
     "bypass=true",
-    "password: administrator",       # 사전 단어 하나 — 문자 종류 1개
     "tokenizer: bert-base",
     "DEBUG = True",
     "채널: #alerts",
