@@ -1,0 +1,15 @@
+{
+  "profile": "product-admin",
+  "sourceRoots": ["frontend/src"],
+  "locale": "ko-KR",
+  "canonicalMap": "DESIGN.md",
+  "requiredCapabilities": ["Select/Listbox", "Form", "Scrollbar", "Toast"],
+  "ownership": { "Select/Listbox": "native" },
+  "requiredCommands": ["unit", "build", "browser"],
+  "commands": {
+    "unit": "npm test --prefix frontend",
+    "build": "npm run build --prefix frontend",
+    "browser": ".venv/Scripts/python frontend/ui_check.py"
+  },
+  "evidence": { "failurePaths": "frontend/ui_check.py" }
+}
