@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PixelClean 마스킹 정리</title>
+<style>
+:root{--bg:#f7f7f5;--panel:#fff;--ink:#1d1d1b;--mute:#6b6b66;--line:#e3e2dc;--accent:#2f5bd3;--mark:#1d1d1b;--markink:#fff;--code:#f0efe9;--warn:#b4441c;--auxbg:#dcdad2}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#151514;--panel:#1e1e1c;--ink:#ecebe6;--mute:#9a9990;--line:#33332f;--accent:#7f9cf5;--mark:#ecebe6;--markink:#151514;--code:#2a2a27;--warn:#f0936b;--auxbg:#3a3a35}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.65 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic","Segoe UI",sans-serif}
+main{max-width:1120px;margin:0 auto;padding:40px 16px 80px}
+h1{font-size:28px;margin:0 0 4px;letter-spacing:-.02em}
+h2{font-size:20px;margin:56px 0 8px;padding-top:8px;border-top:1px solid var(--line)}
+h2 small{font-weight:400;color:var(--mute);font-size:14px;margin-left:8px}
+p{margin:0 0 10px;overflow-wrap:anywhere} .lead{color:var(--mute);margin-bottom:24px}
+code{font:12.5px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--code);padding:1px 5px;border-radius:4px}
+.wrap{overflow-x:auto;background:var(--panel);border:1px solid var(--line);border-radius:10px}
+table{border-collapse:collapse;width:100%;font-size:13.5px}
+th,td{border-bottom:1px solid var(--line);padding:10px;text-align:left;vertical-align:top}
+th{font-size:12.5px;color:var(--mute);font-weight:600;white-space:nowrap} tr:last-child td{border-bottom:0}
+.targets td:first-child{white-space:nowrap} .targets{min-width:980px}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
+.pill{font-size:12px;padding:2px 8px;border-radius:10px;white-space:nowrap;border:1px solid var(--line)}
+.s-mvp{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.warn{color:var(--warn)}
+.exc{width:300px}
+pre.ex{margin:0;padding:6px 8px;background:var(--code);border-radius:5px;font:12px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-all}
+.ex .m{background:var(--mark);color:var(--markink);border-radius:2px}
+.ex .aux{background:var(--auxbg);border-radius:2px;outline:1px dashed var(--mute)}
+.res{font-size:12px;color:var(--mute);margin-top:4px} .res code{background:none;padding:0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px;margin:14px 0}
+.grid div{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+.grid>div>b:first-child{display:block;margin-bottom:4px}
+ol.steps{list-style:none;padding:0;margin:16px 0;counter-reset:s}
+ol.steps li{counter-increment:s;position:relative;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 16px 12px 52px;margin:8px 0}
+ol.steps li::before{content:counter(s);position:absolute;left:14px;top:12px;width:26px;height:26px;border-radius:50%;background:var(--code);text-align:center;font:600 13px/26px ui-monospace,Menlo,monospace}
+.st-h{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline} .st-h code{background:none;padding:0;color:var(--mute)}
+ol.steps p{margin:4px 0 6px;font-size:14px}
+.tag{display:inline-block;font-size:12px;padding:1px 8px;margin:0 6px 0 0;border-radius:10px;background:var(--code);color:var(--accent)}
+td.num{font:600 13px ui-monospace,Menlo,monospace;color:var(--mute)}
+.note{background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--warn);border-radius:6px;padding:12px 16px;margin:12px 0;font-size:14px}
+.note b{color:var(--warn)}
+.legend{font-size:13px;color:var(--mute);margin:8px 0} .legend span{margin-right:14px}
+footer{margin-top:56px;color:var(--mute);font-size:13px}
+</style></head><body><main>
+<h1>PixelClean 마스킹 대상 · 방법 · 파이프라인</h1>
+<p class="lead">무엇을 가리는지, 어떻게 가리는지, 파이프라인의 어느 단계에서 걸리는지 · <code>rules-v3.8</code> · Stage 2 LightGBM v3.1 · 기본 프리셋 balanced</p>
+
+<div class="grid">
+<div><b>목표</b>개발 시크릿 5종이 주 목표(MVP). 개인정보는 확장 단계지만 같은 경로로 잡고 기본으로 가린다.</div>
+<div><b>방법</b>OCR 텍스트에서 스팬을 찾아 줄별 픽셀 박스로 바꾸고, <b>단색 박스</b>로 칠한다. 블러·모자이크는 복원될 수 있어 쓰지 않는다.</div>
+<div><b>원칙</b>미탐 최소화. 룰과 모델 중 하나만 잡아도 후보로 올린다. 오탐은 지우지 않고 보조 클래스로 내려서 검수 때 되살릴 수 있게 한다.</div>
+</div>
+
+<h2>1. 목표 — 무엇을 가리나 <small>taxonomy.yaml 15클래스</small></h2>
+<p class="legend"><span><b style="background:var(--mark);color:var(--markink);padding:0 4px;border-radius:2px">검은 칸</b> = 최종적으로 가려짐</span><span><span style="background:var(--auxbg);outline:1px dashed var(--mute);padding:0 4px">점선</span> = 잡혔지만 보조 클래스라 기본으로 안 가림</span></p>
+<p>오른쪽 예시 열은 이 페이지를 만들 때 실제 <code>detect(mode="full")</code>을 돌린 결과다. Stage 1은 없는 제품 구성이고, 예시 값은 전부 가짜다.</p>
+<div class="wrap"><table class="targets"><thead><tr><th>클래스</th><th>단계</th><th>Stage 0 — 잡는 곳</th><th>Stage 2 — 처리</th><th>예시 → 최종 결과</th></tr></thead>
+<tbody><tr><td><span class="dot" style="background:#f87171"></span><b>API 키</b><br><code>api_key</code></td><td><span class="pill s-mvp">MVP</span></td><td>gitleaks 공급자 규칙 182개 · OCR 관용 공급자 키(<code>sk_live</code>, <code>sk-proj</code>, npm, SendGrid, <code>AIza</code>) · 구조 자리(assign·label·space·<code>--api-key</code>) · 2차원 라벨 칸 · 형식 미상이면 엔트로피</td><td>공급자 규칙(신뢰도 ≥ 0.95)은 예시 값인지만 본다. generic·엔트로피·구조 후보는 LightGBM이 판별</td><td class="exc"><pre class="ex">STRIPE_KEY=<span class="m">sk_live_Payj8Kq2Lm9Xw3Rt7Vb1Nc5Z</span></pre><div class="res">api_key · <code>stripe-access-token</code></div></td></tr><tr><td><span class="dot" style="background:#fb923c"></span><b>토큰</b><br><code>token</code></td><td><span class="pill s-mvp">MVP</span></td><td>gitleaks 33개(JWT, GitHub, GitLab, Slack, OAuth …) · OCR 관용(<code>ghp.</code>, <code>xoxb </code>) · 헤더 <code>Bearer</code> · URL <code>?token=</code>, <code>https://토큰@host</code> · <code>--token</code></td><td>api_key와 같다</td><td class="exc"><pre class="ex">GITHUB_TOKEN=<span class="m">ghp_aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3z5A</span></pre><div class="res">token · <code>github-pat</code></div></td></tr><tr><td><span class="dot" style="background:#ef4444"></span><b>비밀번호</b><br><code>password</code></td><td><span class="pill s-mvp">MVP</span></td><td>gitleaks password 규칙 5개 + <code>generic-api-key</code> 앞에 비밀번호 단어 · 구조 자리 9종(할당·공백·플래그·URL·한국어·계정 쌍·.pgpass·SQL·REPL) · 2차원(라벨 옆/아래 칸·표 열) · 대화 문맥(ctx-neighbor·ctx-chat·ctx-answer)</td><td>비밀번호 전용 자리·2차원·대화 문맥은 예시 값인지만 본다. 할당·라벨·헤더 자리는 LightGBM + 판별 뒤 보정(기호가 든 값은 비밀번호로 되살림)</td><td class="exc"><pre class="ex">DB_PASS=<span class="m">Dragon1341!</span></pre><div class="res">password · <code>struct-assign</code></div></td></tr><tr><td><span class="dot" style="background:#f97316"></span><b>접속 문자열</b><br><code>connection_string</code></td><td><span class="pill s-mvp">MVP</span></td><td><code>scheme://user:pw@host</code> 전체(postgres·mysql·mongodb·redis·amqp·mssql·jdbc) · <code>@</code>를 <code>a</code>로 읽은 경우 · 줄바꿈 넘김(conn-wrap)</td><td>형식이 증거라 면제. 비밀번호 자리가 <code>password</code>·<code>${VAR}</code> 같은 예시면 placeholder</td><td class="exc"><pre class="ex">DATABASE_URL=<span class="m">postgres://app_user:Dragon1341!@db.internal:5432/app</span></pre><div class="res">connection_string · <code>conn-string</code></div></td></tr><tr><td><span class="dot" style="background:#dc2626"></span><b>개인 키</b><br><code>private_key</code></td><td><span class="pill s-mvp">MVP</span></td><td>PEM BEGIN~END 본문(블록 안·블록 간 최대 8블록) · gitleaks private-key(PEM과 겹치면 버림)</td><td>PEM 구간과 겹치면 면제. 헤더 없이 잡힌 private_key는 hash_or_id로 내린다</td><td class="exc"><pre class="ex">-----BEGIN RSA PRIVATE KEY-----
+<span class="m">MIIEpAIBAAKCAQEA7Vb1Nc5ZpQ
+qW3eR5tY7uI9oP1aS3dF5gH7jK</span>
+-----END RSA PRIVATE KEY-----</pre><div class="res">private_key · <code>pem-block</code></div></td></tr><tr><td><span class="dot" style="background:#38bdf8"></span><b>이메일</b><br><code>email</code></td><td><span class="pill s-e1">확장 1</span></td><td>이메일 정규식(최상위 도메인이 글자)</td><td>판별기 없음. <code>@example.</code>·<code>@test.</code> 등은 placeholder</td><td class="exc"><pre class="ex">문의: <span class="m">hong.gildong@company.co.kr</span></pre><div class="res">email · <code>email</code></div></td></tr><tr><td><span class="dot" style="background:#60a5fa"></span><b>전화번호</b><br><code>phone</code></td><td><span class="pill s-e1">확장 1</span></td><td>휴대폰 01x(구분자 없어도) · 유선은 실제 지역번호 + 구분자 또는 전화 문맥</td><td>판별기 없음. <code>010-1234-5678</code>, <code>010-0000-0000</code>은 placeholder</td><td class="exc"><pre class="ex">연락처 <span class="m">010-3847-2915</span></pre><div class="res">phone · <code>kr-phone</code></div></td></tr><tr><td><span class="dot" style="background:#3b82f6"></span><b>주민등록번호</b><br><code>rrn</code></td><td><span class="pill s-e1">확장 1</span></td><td>6-7자리 + 생년월일 검사. 체크섬은 신뢰도에만(0.97 / 0.80). 구분자 없는 13자리는 문맥 필요</td><td>판별기 없음. <code>000000-0000000</code>은 placeholder</td><td class="exc"><pre class="ex">주민등록번호 <span class="m">900101-1234568</span></pre><div class="res">rrn · <code>kr-rrn</code></div></td></tr><tr><td><span class="dot" style="background:#1d4ed8"></span><b>카드번호</b><br><code>card</code></td><td><span class="pill s-e1">확장 1</span></td><td>13~19자리 · 실제 묶음(4-4-4-4 등) · IIN 3·4·5·6·9 · Luhn. 테스트 카드 + 테스트 문맥은 제외</td><td>판별기 없음. <code>1234-5678-9012-3456</code>은 placeholder</td><td class="exc"><pre class="ex">결제 카드 <span class="m">4111-1111-1111-1111</span> 로 해 주세요</pre><div class="res">card · <code>kr-card</code></div></td></tr><tr><td><span class="dot" style="background:#2563eb"></span><b>계좌번호</b><br><code>account</code></td><td><span class="pill s-e1">확장 1</span></td><td>10~16자리 숫자 묶음 + 앞뒤에 계좌·은행·입금 같은 문맥 단어</td><td>판별기 없음</td><td class="exc"><pre class="ex">입금 계좌 국민은행 <span class="m">123456-01-234567</span></pre><div class="res">account · <code>kr-account</code></div></td></tr><tr><td><span class="dot" style="background:#818cf8"></span><b>사번·식별번호</b><br><code>employee_id</code></td><td><span class="pill s-e2">확장 2</span></td><td>사업자등록번호(3-2-5)만. 체크섬 통과 0.9 / 실패 0.5. 사번 자체를 잡는 룰은 없다</td><td>판별기 없음</td><td class="exc"><pre class="ex">사업자등록번호 <span class="m">123-45-67891</span></pre><div class="res">employee_id · <code>kr-biz</code></div></td></tr><tr><td><span class="dot" style="background:#a78bfa"></span><b>이름</b><br><code>name</code></td><td><span class="pill s-e2">확장 2</span></td><td><b class="warn">룰 없음.</b> Stage 1 모델만 낼 수 있다</td><td>—</td><td class="exc"><pre class="ex">담당자 홍길동</pre><div class="res">안 잡힘</div></td></tr><tr><td><span class="dot" style="background:#c084fc"></span><b>주소</b><br><code>address</code></td><td><span class="pill s-e2">확장 2</span></td><td><b class="warn">룰 없음.</b> Stage 1 모델만 낼 수 있다</td><td>—</td><td class="exc"><pre class="ex">주소 서울특별시 강남구 테헤란로 123</pre><div class="res">안 잡힘</div></td></tr><tr><td><span class="dot" style="background:#9ca3af"></span><b>더미 값</b><br><code>placeholder</code></td><td colspan="3">예시·더미 값. Stage 2가 <code>XXXXXXXX</code>, <code>&lt;TOKEN&gt;</code>, <code>${VAR}</code>, 키 이름에 example·sample, 개인정보 예시 번호를 여기로 내린다</td><td class="exc"><pre class="ex">연락처 <span class="aux">010-1234-5678</span></pre><div class="res">placeholder · <code>kr-phone</code></div></td></tr><tr><td><span class="dot" style="background:#6b7280"></span><b>해시·ID</b><br><code>hash_or_id</code></td><td colspan="3">해시·ID. 엔트로피 규칙이 <code>sha512-</code>·<code>h1:</code>·<code>sha256:</code> 뒤 값과 쿠버네티스 이름을, Stage 2가 코드 식과 PEM 밖 private_key를 여기로 내린다</td><td class="exc"><pre class="ex">&quot;integrity&quot;: &quot;<span class="aux">sha512-ZDd+UTKemXq8Fh2Lm9Xw3Rt7Vb1Nc5ZpQqW3eR5tY7uI9oP1aS3dF5gH7jK</span>==&quot;</pre><div class="res">hash_or_id · <code>entropy</code></div></td></tr></tbody></table></div>
+
+<div class="note"><b>확인이 필요한 점 3가지</b>
+<ul style="margin:6px 0 0;padding-left:20px">
+<li><b>이름·주소는 지금 안 가려진다.</b> name·address를 내는 룰이 없고, 이 두 클래스를 낼 수 있는 Stage 1은 제품 구성에서 꺼져 있다. taxonomy에는 <code>masked_by_default: true</code>로 되어 있어서, 설정상으로는 가리는 대상처럼 보인다. 11-03 보고서의 pii_dev 미탐 14/37이 전부 이름·주소였다.</li>
+<li><b>개인정보는 MVP에서도 켜져 있다.</b> CLAUDE.md에는 "한국 식별자 룰은 MVP에서는 설정으로 꺼 둔다"고 되어 있지만, 코드에 그런 스위치가 없다. <code>stage0()</code>은 항상 한국 식별자를 돌리고, 해당 클래스는 기본으로 가려진다. 평가 집계에서만 MVP 5종을 따로 센다.</li>
+<li><b>employee_id는 사업자등록번호만 잡는다.</b> 사번을 잡는 룰은 없다(코드 주석: "택소노미에 사업자번호 클래스가 없어 employee_id로 둔다 — 확정 필요").</li>
+</ul></div>
+
+<h2>2. 방법 — 어떻게 가리나</h2>
+<div class="grid">
+<div><b>스팬 → 줄별 박스</b>블록 텍스트의 문자 구간을 줄마다 박스 하나로 바꾼다. 줄바꿈된 시크릿은 박스가 여러 개 나온다. 좌표는 원본 이미지 픽셀 기준이다.</div>
+<div><b>여유 있게</b>좌우로 1글자 폭, 위아래로 줄 높이의 10%를 더 덮는다(과대 마스킹 허용). 글자별 좌표가 없으면 줄 박스를 글자 수로 나눠 비례 보간한다.</div>
+<div><b>단색 · 새 캔버스</b>원본 픽셀만 새 RGB 캔버스에 복사한 뒤 단색(기본 검정)으로 칠해 PNG로 다시 인코딩한다. 원본 메타데이터는 가져가지 않는다.</div>
+<div><b>기본값 + 검수</b><code>masked_by_default</code>(보조 클래스가 아니면 true)가 초기 상태다. 검수 UI에서 켜고 끄고 직접 추가할 수 있다. 프론트는 <code>docs/FRONTEND_REQUEST.md</code>로 작성 중이다.</div>
+<div><b>무저장</b>이미지와 OCR 텍스트는 디스크나 로그에 남기지 않는다. 서버 로그에는 유형별 개수와 지연 시간만 남는다.</div>
+<div><b>민감도 프리셋</b><table style="margin-top:6px;font-size:13px"><tr><th>프리셋</th><th>Stage 1</th><th>Stage 2</th></tr><tr><td><code>strict</code></td><td>0.2</td><td>0.2</td></tr><tr><td><code>balanced</code> (기본)</td><td>0.35</td><td>0.4</td></tr><tr><td><code>relaxed</code></td><td>0.5</td><td>0.6</td></tr></table><span style="font-size:12.5px;color:var(--mute)">임계값이 낮을수록 더 많이 가린다. Stage 1 값은 모델이 있을 때만 쓰인다.</span></div>
+</div>
+<div class="note"><b>미구현:</b> 응답 박스의 <code>id</code>·<code>span_id</code>가 아직 빈 문자열이다(<code>backmap.py</code>가 채우지 않는다). 계약(<code>docs/contracts.md</code>)에는 "줄바꿈된 한 시크릿의 박스는 같은 span_id로 함께 켜고 끈다"고 되어 있으므로, 프론트가 이 규칙을 쓰려면 백엔드가 먼저 채워야 한다.</div>
+
+<h2>3. 파이프라인 — 어디서 걸리나</h2>
+<p>태그는 그 단계에서 새로 잡히거나 바뀌는 대상이다. 모드 <code>full</code>, 서버 <code>/detect</code>와 CLI <code>mask</code>가 같은 경로를 탄다.</p>
+<ol class="steps"><li><div class="st-h"><b>입력</b><code>server/app.py · cli.py</code></div><p>이미지 디코드. 15MB·4천만 화소를 넘으면 거절. 이미지와 텍스트는 메모리에서만 처리하고, 로그에는 유형·개수·지연만 남긴다</p></li><li><div class="st-h"><b>전처리</b><code>ocr/preprocess.py</code></div><p>어두운 화면(밝기 중앙값 &lt; 110)은 반전. 글자 높이가 20px 미만이면 2배 확대하고, 좌표는 나중에 원본으로 되돌린다</p></li><li><div class="st-h"><b>OCR</b><code>ocr/rapid.py</code></div><p>RapidOCR PP-OCRv5 한국어 인식(mobile). 줄 박스와 글자별 x 좌표를 낸다. 스레드 4개</p></li><li><div class="st-h"><b>블록 병합</b><code>blocks/merge.py</code></div><p>같은 행의 조각을 잇고(겹친 글자 중복 제거, 토큰 중간 끊김엔 공백을 넣지 않음), x 시작과 줄 간격이 비슷한 줄을 블록으로 묶는다</p></li><li><div class="st-h"><b>정규화</b><code>pipeline.py</code></div><p>OCR이 읽은 유니코드 기호를 ASCII로 1:1 치환(<code>–</code>→<code>-</code>, <code>“</code>→<code>"</code>, <code>Ø</code>→<code>0</code>, 체크 아이콘→공백). 길이가 같아 좌표가 유지된다</p></li><li><div class="st-h"><b>Stage 0 · 후보 생성</b><code>detect/rules/</code></div><p>블록마다 룰 실행 + 블록을 넘는 규칙(블록 간 PEM, 2차원 자리, 대화 문맥)</p><span class="tag">시크릿 5종</span><span class="tag">개인정보 6종</span><span class="tag">해시</span></li><li><div class="st-h"><b>Stage 1 · 토큰 분류</b><code>detect/model/infer.py</code></div><p>KoELECTRA 문자 단위 BIO. <b>제품 기본 구성에서는 꺼져 있다</b>(2026-10-11 결정: 켜면 가짜 개인 키 오탐이 많았다). <code>PIXELCLEAN_STAGE1_MODEL</code>을 지정해야 돈다</p><span class="tag">(켜면) 15클래스 전부, 이름·주소 포함</span></li><li><div class="st-h"><b>후보 병합</b><code>pipeline.py · merge_spans</code></div><p>겹치는 후보는 합집합. 우선순위는 마스킹 대상 &gt; 보조 클래스, 시크릿 &gt; 개인정보, 형식 고정 룰 &gt; 모델, 그다음 신뢰도. 룰 경계가 이기면 밖으로 삐져나온 모델 조각은 따로 남긴다</p></li><li><div class="st-h"><b>Stage 2 · 진위 판별</b><code>detect/filter/</code></div><p>시크릿 5종만 판별한다. 버리지 않고 placeholder·hash_or_id로 <b>재분류</b>해서 검수 때 되살릴 수 있게 한다. 개인정보는 예시 번호인지만 본다</p><span class="tag">오탐 → placeholder / hash_or_id</span></li><li><div class="st-h"><b>줄바꿈 잇기</b><code>pipeline.py</code></div><p>시크릿 5종만. 같은 블록 안의 꼬리 조각, 좌표 기반 (a) 다음 줄 앞 조각, (b) 줄을 넘는 접속 문자열 재검사, (c) 최대 4줄을 이어 Stage 0·2를 다시 실행</p><span class="tag">시크릿 꼬리</span></li><li><div class="st-h"><b>박스 변환</b><code>blocks/backmap.py</code></div><p>스팬을 줄별 픽셀 박스로 바꾼다. 글자 좌표가 있으면 그걸 쓰고, 없으면 비례 보간. 좌우 1글자 폭, 위아래 10% 여유를 두고 이미지 경계에서 자른다</p></li><li><div class="st-h"><b>마스킹</b><code>cli.py · 프론트(작성 예정)</code></div><p>새 캔버스에 원본 픽셀만 복사한 뒤 <code>masked_by_default</code> 박스를 단색으로 칠해 PNG로 저장한다. EXIF·ICC는 따라가지 않는다</p></li></ol>
+
+<h3>Stage 2가 시크릿 후보를 처리하는 순서</h3>
+<p>위에서부터 차례로 보고, 먼저 걸리는 줄에서 결정된다. 개인정보는 이 표를 타지 않는다.</p>
+<div class="wrap"><table><thead><tr><th></th><th>조건</th><th>예</th><th>결과</th></tr></thead><tbody><tr><td class="num">1</td><td><b>모양만으로 예시가 확실함</b></td><td><code>XXXXXXXX</code>, <code>******</code>, <code>&lt;TOKEN&gt;</code>, <code>${VAR}</code>, <code>user:password@</code></td><td>placeholder</td></tr><tr><td class="num">2</td><td><b>PEM 밖의 private_key</b></td><td>헤더 없이 잡힌 base64 덩어리</td><td>hash_or_id</td></tr><tr><td class="num">3</td><td><b>면제 경로</b></td><td>개인 키, 접속 문자열, 공급자 규칙(≥ 0.95), 비밀번호 전용 자리, 2차원·대화 문맥 → P(placeholder) &gt; 0.8일 때만 내림</td><td>유지</td></tr><tr><td class="num">4</td><td><b>키 이름이 예시</b></td><td><code>API_KEY_SAMPLE: …</code>, <code>example_key=…</code></td><td>placeholder</td></tr><tr><td class="num">5</td><td><b>코드 식</b></td><td><code>token[:-1]</code>, <code>n.lower()</code>, <code>TensorProto.INT32</code></td><td>hash_or_id</td></tr><tr><td class="num">6</td><td><b>LightGBM 3분류 (83피처)</b></td><td>P(genuine) ≥ 프리셋 임계값(balanced 0.40)이면 유지</td><td>유지</td></tr><tr><td class="num">7</td><td><b>판별 뒤 보정</b></td><td>placeholder 판정의 근거가 주변 단어뿐이면 유지 · hash 판정인데 값에 <code>! # $ % ^ &amp; * @ ~</code>가 있으면 password로 되살림</td><td>유지 / password</td></tr><tr><td class="num">8</td><td><b>나머지</b></td><td>P(placeholder)와 P(irrelevant) 중 큰 쪽</td><td>placeholder / hash_or_id</td></tr></tbody></table></div>
+
+<footer>근거 파일: <code>pixelclean/taxonomy.yaml</code>, <code>config/presets.yaml</code>, <code>detect/pipeline.py</code>, <code>detect/rules/</code>, <code>detect/filter/__init__.py</code>, <code>blocks/backmap.py</code>, <code>cli.py</code>, <code>server/app.py</code>. 룰 세부는 <code>docs/rules_overview.html</code>.</footer>
+</main></body></html>

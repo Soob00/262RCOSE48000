@@ -10,7 +10,7 @@
 
 ```
 npm install
-npm run dev      # http://localhost:5173 — 백엔드를 먼저 띄워 둘 것
+npm run dev      # http://localhost:5173 — 백엔드를 먼저 띄워 둘 것 (/?blind = 탐지 없이 라벨링만, docs/REDTEAM_GUIDE.md)
 npm test         # 박스 묶음 로직 (node 내장 테스트, 22.6+)
 npm run build    # 타입 검사 + dist/ 빌드
 ```

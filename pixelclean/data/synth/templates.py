@@ -18,6 +18,8 @@ FIELDS = {
     "email": ("email", "email"), "rrn": ("rrn", "rrn"), "card": ("card", "card"),
     "account": ("account", "account"), "emp": ("employee_id", "employee_id"),
     "placeholder": ("placeholder", "placeholder"), "hash": ("hash_or_id", "hash_or_id"),
+    # 값 모양을 섞는 슬롯 — 한국어 문장 틀(korean.py)용
+    "pw": ("password", "password_any"), "key": ("api_key", "api_key_any"), "tok": ("token", "token_any"),
     # 라벨 없는 채움 값
     "bank": (None, "bank"),
 }
@@ -71,6 +73,7 @@ TEMPLATES: dict[str, list[list[str]]] = {
 # 값 생성기(fakes)는 공유하므로 "처음 보는 형식"이 아니라 "처음 보는 문맥"을 잰다.
 HOLDOUT = frozenset({"terminal/3", "terminal/5", "terminal/7", "ide/2", "ide/5", "browser/2", "chat/2", "chat/4"})
 SPLITS = ("all", "train", "holdout")
+KO_HOLDOUT_PREFIX = "ko/holdout/"  # korean.py 평가용 문장 틀의 템플릿 id 접두어
 
 _FIELD = re.compile(r"\{\{|\}\}|\{(\w+)\}")
 
@@ -86,7 +89,7 @@ def template_ids(kind: str, split: str = "all") -> list[int]:
 
 def assert_no_holdout(templates: list[str]) -> None:
     """학습 경로에서 호출 — 평가용 템플릿이 섞이면 에러를 낸다."""
-    leaked = HOLDOUT.intersection(templates)
+    leaked = HOLDOUT.intersection(templates) | {t for t in templates if t.startswith(KO_HOLDOUT_PREFIX)}
     if leaked:
         raise PermissionError(f"평가용 템플릿 {sorted(leaked)}는 학습에 쓸 수 없다 (build --split train으로 다시 만들 것)")
 
@@ -124,14 +127,20 @@ def make_sample(f: Fakes, kind: str | None = None, n_templates: int = 2, split: 
     lines: list[list[tuple[str, str | None]]] = []
     chosen = f.r.sample(pool, k=min(n_templates, len(pool)))
     for tpl in (TEMPLATES[kind][i] for i in chosen):
-        for raw in tpl:
-            if raw == "{pem}":  # 다중 라인 스팬: 본문 라인마다 같은 타입 세그먼트. BEGIN·END 머리줄은 비밀이 아니다
-                pem = f.private_key_lines()   # (2026-10-27부터 정답에서 뺀다 — 실화면 평가셋 라벨·탐지 규칙과 같은 정의)
-                lines += [[(pem[0], None)]] + [[(l, "private_key")] for l in pem[1:-1]] + [[(pem[-1], None)]]
-            else:
-                lines.append(_render_line(raw, f))
+        lines += render_lines(tpl, f)
         lines.append([("", None)])
     return finalize(Sample(kind=kind, lines=lines[:-1], templates=[f"{kind}/{i}" for i in chosen]))
+
+
+def render_lines(raw_lines: list[str], f: Fakes) -> list[list[tuple[str, str | None]]]:
+    lines: list[list[tuple[str, str | None]]] = []
+    for raw in raw_lines:
+        if raw == "{pem}":  # 다중 라인 스팬: 본문 라인마다 같은 타입 세그먼트. BEGIN·END 머리줄은 비밀이 아니다
+            pem = f.private_key_lines()   # (2026-10-27부터 정답에서 뺀다 — 실화면 평가셋 라벨·탐지 규칙과 같은 정의)
+            lines += [[(pem[0], None)]] + [[(l, "private_key")] for l in pem[1:-1]] + [[(pem[-1], None)]]
+        else:
+            lines.append(_render_line(raw, f))
+    return lines
 
 
 def finalize(sample: Sample) -> Sample:

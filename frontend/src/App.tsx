@@ -12,6 +12,8 @@ import Viewer from './Viewer.tsx'
 const ACCEPTED = ['image/png', 'image/jpeg', 'image/webp']
 const MAX_BYTES = 15 * 1024 * 1024 // 백엔드 상한과 같게. GET /meta가 생기면 limits.max_upload_bytes로 바꾼다
 const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }
+// ?blind — 레드팀 평가셋 라벨링(docs/REDTEAM_GUIDE.md). 탐지를 부르지 않아 모델 박스가 정답에 섞이지 않는다. 백엔드 없이 돈다
+const BLIND = new URLSearchParams(location.search).has('blind')
 
 export default function App() {
   // 이미지는 메모리(object URL)에만 둔다 — 서버·로컬 저장소에 남기지 않는다
@@ -27,7 +29,7 @@ export default function App() {
   const [latency, setLatency] = useState<(LatencyMs & { roundtrip: number }) | null>(null)
   const [dragging, setDragging] = useState(false) // 파일을 창 위로 끌고 오는 중
   // 라벨링 모드(평가셋 정답 만들기): 박스마다 타입·값을 적고 화면 정보를 붙여 JSON으로 내보낸다
-  const [labeling, setLabeling] = useState(false)
+  const [labeling, setLabeling] = useState(BLIND)
   const [meta, setMeta] = useState<ScreenMeta>({ file: '', screenKind: '', conditions: [], annotator: '' })
   const [picked, setPicked] = useState<string[]>([])
   const dirty = useRef(false) // 마지막 라벨 내보내기 뒤에 손댄 게 있나 — 새 이미지·탭 닫기 전에 물어본다
@@ -46,7 +48,7 @@ export default function App() {
     setPicked([])
     setMeta((m) => ({ ...m, file: file.name, screenKind: '', conditions: [] })) // 작성자는 이미지가 바뀌어도 그대로
     dirty.current = false
-    run(file, preset)
+    if (!BLIND) run(file, preset)
   }
 
   // 탐지 요청. 응답이 오면 서버 박스를 새 결과로 바꾸고 수동 추가 박스는 남긴다
@@ -75,7 +77,7 @@ export default function App() {
   // 프리셋을 바꾸면 같은 이미지로 바로 다시 탐지한다
   function changePreset(p: Preset) {
     setPreset(p)
-    if (image) run(image.file, p)
+    if (image && !BLIND) run(image.file, p)
   }
 
   // 이미지를 바꾸면 이전 object URL을 해제한다

@@ -206,3 +206,32 @@ def test_evalset_label_ignores_short_fragment_matches_when_value_is_whole_on_a_l
              TextLine(text='"""Transform and replace netloc', box=(0, 80, 310, 20))]
     boxes = label_image(lines, {"v0": [("password", "sarang59")]})
     assert len(boxes) == 1 and boxes[0]["box"][1] == 0
+
+
+def test_agreement_verdicts():
+    from pixelclean.eval.agreement import compare
+    sp = lambda typ, *boxes: {"type": typ, "text": "x", "boxes": list(boxes)}
+    a = [sp("api_key", (0, 0, 100, 10)), sp("password", (0, 20, 50, 10)), sp("token", (0, 40, 50, 10))]
+    b = [sp("api_key", (0, 0, 100, 10)), sp("password", (0, 20, 20, 10)), sp("hash_or_id", (0, 40, 50, 10)),
+         sp("password", (0, 60, 10, 10))]
+    assert sorted(v for v, _, _ in compare(a, b)) == sorted(["일치", "범위 다름", "타입 다름", "B만"])
+
+
+def test_redteam_check_flags_missing_and_mismatched_labels(tmp_path):
+    import json
+    from pixelclean.eval.redteam_check import check
+    box = lambda sid, typ, text: {"id": sid, "span_id": sid, "type": typ, "box": [0, 0, 10, 10], "text": text}
+    (tmp_path / "rtA_001.png").write_bytes(b"")
+    (tmp_path / "rtA_001.json").write_text(json.dumps({"image": {"file": "rtA_001.png"}, "boxes": [
+        box("s0", "password", "Qw8!x"), box("s1", "token", "abc def"), box("s2", "api_key", "extra"),
+        box("s3", "email", "a@b.c")]}), encoding="utf-8")
+    (tmp_path / "rtA_002.png").write_bytes(b"")
+    (tmp_path / "values.tsv").write_text("file\ttype\tvalue\nrtA_001.png\tpassword\tQw8!x\n"
+                                         "rtA_001.png\tapi_key\tabcdef\nrtA_001.png\ttoken\tmissing1\n", encoding="utf-8")
+    got = check(tmp_path)
+    assert any("rtA_002.png: 라벨 JSON 없음" in p for p in got)
+    assert any("타입 다름" in p and "abcdef" in p for p in got)      # 공백 무시하고 맞춘 뒤 타입 비교
+    assert any("넣었는데 라벨 없음" in p and "missing1" in p for p in got)
+    assert any("값 목록에 없는 가림 라벨" in p and "extra" in p for p in got)
+    assert any("허용 밖 타입 email" in p for p in got)
+    assert not any("Qw8!x" in p for p in got)

@@ -8,6 +8,7 @@ __pycache__/
 # 평가셋 이미지·외부 데이터셋 원본
 /datasets/
 /evalset/*
+/redteam/
 web/node_modules/
 web/dist/
 .env
