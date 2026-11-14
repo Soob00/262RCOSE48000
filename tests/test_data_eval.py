@@ -302,3 +302,21 @@ def test_load_engine_reads_env_and_rejects_unknown_names(monkeypatch):
         load_engine()               # 이름을 안 주면 환경변수를 따른다 — 예전에는 조용히 auto로 떴다
     with pytest.raises(ValueError):
         load_engine("nope")
+
+
+def test_redteam_check_counts_duplicate_values_and_surplus_pem(tmp_path):
+    import json
+    from pixelclean.eval.redteam_check import check
+    box = lambda sid, typ, text: {"id": sid, "span_id": sid, "type": typ, "box": [0, 0, 10, 10], "text": text}
+    for stem, boxes in (("a", [box("s0", "password", "Qw8!x")]),                                  # 두 번 넣고 한 곳만 라벨
+                        ("b", [box("s0", "password", "Qw8!y"), box("s1", "password", "Qw8!y")]),  # 두 번 넣고 둘 다 라벨
+                        ("c", [box("s0", "private_key", "MIIE"), box("s1", "private_key", "MIIF")])):  # 키 하나에 스팬 둘
+        (tmp_path / f"{stem}.png").write_bytes(b"")
+        (tmp_path / f"{stem}.json").write_text(json.dumps({"image": {"file": f"{stem}.png"}, "boxes": boxes}), encoding="utf-8")
+    (tmp_path / "values.tsv").write_text("file\ttype\tvalue\na.png\tpassword\tQw8!x\na.png\tpassword\tQw8!x\n"
+                                         "b.png\tpassword\tQw8!y\nb.png\tpassword\tQw8!y\nc.png\tprivate_key\tPEM\n",
+                                         encoding="utf-8")
+    got = check(tmp_path)
+    assert [p for p in got if p.startswith("a.png")] == ["a.png: 넣었는데 라벨 없음 — password Qw8!x"]
+    assert not [p for p in got if p.startswith("b.png")]
+    assert [p for p in got if p.startswith("c.png")] == ["c.png: 값 목록에 없는 private_key 라벨 1개"]
