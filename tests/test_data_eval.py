@@ -292,3 +292,13 @@ def test_ocr_cache_roundtrip_rejects_other_config(tmp_path):
     assert meta["engine"] == "rapid[korean]" and lines["abc"][0].char_boxes == [(0.0, 1.0)]
     with pytest.raises(SystemExit):
         load_cache(path, {"rec_lang": "en", "det_limit": "0"})
+
+
+def test_load_engine_reads_env_and_rejects_unknown_names(monkeypatch):
+    import pytest
+    from pixelclean.ocr.engine import load_engine
+    monkeypatch.setenv("PIXELCLEAN_OCR", "tesseract")
+    with pytest.raises(ValueError):
+        load_engine()               # 이름을 안 주면 환경변수를 따른다 — 예전에는 조용히 auto로 떴다
+    with pytest.raises(ValueError):
+        load_engine("nope")

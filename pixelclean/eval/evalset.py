@@ -172,7 +172,7 @@ def main() -> None:
                         from pixelclean.ocr.rapid import RapidEngine
                         engine = RapidEngine(rec_lang=args.rec_lang)
                     else:
-                        engine = load_engine("auto")
+                        engine = load_engine()
                     if meta.setdefault("engine", engine.name) != engine.name:
                         raise SystemExit(f"OCR 캐시는 {meta['engine']}로 만들었는데 지금 엔진은 {engine.name}다")
                 t0 = time.perf_counter()

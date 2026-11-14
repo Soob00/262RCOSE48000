@@ -26,7 +26,7 @@ def analyze(path: Path, preset: str, mode: str = "full"):
     from pixelclean.ocr.engine import load_engine, run_ocr
     img = Image.open(path).convert("RGB")
     arr = np.asarray(img)
-    engine = load_engine("auto")
+    engine = load_engine()
     detect(["warmup GITHUB_TOKEN=ghp_" + "a1B2" * 9], mode=mode)   # 모델·규칙 로드를 시간 측정에서 뺀다(서버는 기동 때 데운다)
     t0 = time.perf_counter()
     lines = run_ocr(engine, arr)

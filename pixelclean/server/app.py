@@ -34,7 +34,7 @@ async def lifespan(_: FastAPI):
     if not logging.getLogger().handlers:  # uvicorn은 자기 로거만 설정한다 → 유형·개수·지연 로그가 보이게
         logging.basicConfig(level=logging.INFO, format="%(levelname)s:     %(name)s %(message)s")
     # OCR과 판별기를 프로세스에 상주시켜 콜드스타트를 없앤다
-    state["ocr"] = load_engine(os.environ.get("PIXELCLEAN_OCR", "auto"))
+    state["ocr"] = load_engine()
     state["stage1"] = None
     model_dir = os.environ.get("PIXELCLEAN_STAGE1_MODEL")
     if model_dir and os.path.isdir(model_dir):
