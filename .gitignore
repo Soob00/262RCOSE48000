@@ -30,3 +30,5 @@ runs.jsonl
 /web/
 !/evalset/README.md
 !/frontend/
+# 평가 덤프·OCR 캐시(화면 텍스트가 들어 있다)
+/out/

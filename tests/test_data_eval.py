@@ -235,3 +235,60 @@ def test_redteam_check_flags_missing_and_mismatched_labels(tmp_path):
     assert any("값 목록에 없는 가림 라벨" in p and "extra" in p for p in got)
     assert any("허용 밖 타입 email" in p for p in got)
     assert not any("Qw8!x" in p for p in got)
+
+
+def test_wilson_interval_and_substring_edit_distance():
+    from pixelclean.eval.metrics import masked_area, substring_edit_distance, wilson
+    lo, hi = wilson(0, 107)
+    assert lo == 0.0 and 0.03 < hi < 0.04
+    lo, hi = wilson(1, 13)
+    assert lo < 0.02 and hi > 0.33
+    assert substring_edit_distance("ghp_abc", "token=ghp_abc;") == 0
+    assert substring_edit_distance("ghp_abc", "token=ghp abc;") == 1
+    assert substring_edit_distance("ghp_abc", "token=ghpabc;") == 1      # 탈락
+    assert substring_edit_distance("ghp_abc", "token=ghp__abc;") == 1     # 삽입
+    assert substring_edit_distance("abcdef", "xxabXdYfxx") == 2
+    assert substring_edit_distance("abc", "") == 3
+    assert substring_edit_distance("비번abc", "값 비번abd") == 1
+    assert masked_area((10, 10), [(0, 0, 5, 10)]) == (0.5, 0.5)
+    assert masked_area((10, 10), [(0, 0, 5, 10)], keep=[(0, 0, 5, 5)]) == (0.5, 0.25)
+    assert masked_area((10, 10), [(-5, 0, 3, 10), (8, -4, 9, 2)]) == (0.0, 0.0)   # 화면 밖 박스가 줄 전체로 번지지 않는다
+    assert masked_area((10, 10), [(-2, 0, 4, 10)]) == (0.2, 0.2)
+
+
+def test_ocr_read_joins_wrapped_value_and_counts_errors():
+    from pixelclean.eval.evalset import ocr_read
+    from pixelclean.schema import TextLine
+    lines = [TextLine(text="TOKEN=abcd", box=(0, 0, 100, 10)), TextLine(text="efgh", box=(0, 12, 40, 10)),
+             TextLine(text="other", box=(0, 50, 40, 10))]
+    wrapped = [{"box": [60, 0, 40, 10], "text": "abcdefgh"}, {"box": [0, 12, 40, 10], "text": "abcdefgh"}]
+    assert ocr_read(lines, wrapped) == (True, True, 0, 8)
+    assert ocr_read(lines, [{"box": [60, 0, 40, 10], "text": "abcd"}])[:2] == (True, True)
+    assert ocr_read(lines, [{"box": [60, 0, 40, 10], "text": "abXd"}])[1:3] == (False, 1)
+    assert ocr_read(lines, [{"box": [0, 80, 40, 10], "text": "zzzz"}]) == (False, False, 4, 4)
+    assert ocr_read(lines, [{"box": [60, 0, 40, 10], "text": "  "}]) is None   # 빈 값은 OCR 통계에 넣지 않는다
+
+
+def test_ocr_read_keeps_repeated_pem_lines_and_row_order():
+    from pixelclean.eval.evalset import ocr_read
+    from pixelclean.schema import TextLine
+    # PEM처럼 줄마다 라벨한 값: 두 줄의 글자가 같아도 지우지 않는다 (A, B, B, C)
+    pem = [TextLine(text=t, box=(0, 12 * i, 40, 10)) for i, t in enumerate(["AAAA", "BBBB", "BBBB", "CCCC"])]
+    gold = [{"box": [0, 12 * i, 40, 10], "text": t} for i, t in enumerate(["AAAA", "BBBB", "BBBB", "CCCC"])]
+    assert ocr_read(pem, gold) == (True, True, 0, 16)
+    # 같은 행의 두 조각이 1px 어긋나도 왼쪽부터 잇는다
+    row = [TextLine(text="5678", box=(50, 0, 40, 10)), TextLine(text="KEY=1234", box=(0, 1, 50, 10))]
+    assert ocr_read(row, [{"box": [30, 0, 60, 10], "text": "12345678"}])[:3] == (True, True, 0)
+
+
+def test_ocr_cache_roundtrip_rejects_other_config(tmp_path):
+    import pytest
+    from pixelclean.eval.evalset import load_cache, save_cache
+    from pixelclean.schema import TextLine
+    path = tmp_path / "c.json"
+    save_cache(path, {"rec_lang": "korean", "det_limit": "0", "engine": "rapid[korean]"},
+               {"abc": [TextLine(text="x", box=(0, 0, 1, 1), char_boxes=[(0.0, 1.0)])]})
+    meta, lines = load_cache(path, {"rec_lang": "korean", "det_limit": "0"})
+    assert meta["engine"] == "rapid[korean]" and lines["abc"][0].char_boxes == [(0.0, 1.0)]
+    with pytest.raises(SystemExit):
+        load_cache(path, {"rec_lang": "en", "det_limit": "0"})
