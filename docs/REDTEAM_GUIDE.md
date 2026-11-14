@@ -210,10 +210,13 @@ redteam/
 ## 8. 그 다음 (모델 담당)
 
 - D1~D4를 반영한 모델 커밋을 동결하고, 그 해시를 실사용 세트를 받기 **전에** 기록한다.
-  - 동결판: `rules-v3.8.1` (2026-11-06 구현) · 동결 커밋: `________` ← 커밋한 사람이 적는다
+  - 동결판: **`rules-v3.8.2`** · 동결 커밋: **`bc99f0a`** (태그 `freeze/rules-v3.8.2`, 2026-11-14)
+  - 경위: `rules-v3.8.1`(`ce6a621`, 2026-11-06)이 세트 도착(R1 11-10, R2 11-14)보다 먼저 푸시됐다. 세트를 열기 전 코드 리뷰에서
+    결함 5건이 나와 고치고 다시 동결했다(MODEL_CARD §3-3). 그동안 본 것은 구조 검사 결과와 종류별 개수뿐이고, 이미지와 값은 열지 않았다.
+  - 동결 뒤의 커밋은 `git diff bc99f0a HEAD -- pixelclean/detect pixelclean/blocks pixelclean/ocr models`가 비어 있어야 한다.
 - 세트마다 따로 돌린다. 내보낸 JSON에는 `split` 필드가 없으므로 `--split all`로 돌린다.
   ```
-  .venv/bin/python -m pixelclean.eval.evalset --dir redteam/R1/real --split all
+  .venv/bin/python -m pixelclean.eval.evalset --dir redteam/R1/real --split all --dump out/r1_real.jsonl --ocr-cache out/r1_real_ko.json
   ```
 - 실사용은 R1·R2 합산과 사람별로 보고하고, 공격은 실패 유형 목록으로 따로 보고한다.
 - `share_link`는 미탐 집계 대상이 아니다. 공유 링크를 가리면 평가기가 오탐 박스로 센다. 평가기는 "공유 링크(D4) 정답 N개 — 회색 표시 · 잘못 가림"과 화면당 "확인 필요(D3)" 박스 수를 같이 출력한다(v3.8.1).

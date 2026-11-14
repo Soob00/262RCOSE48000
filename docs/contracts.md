@@ -119,6 +119,7 @@ JSONL, 한 줄 = 한 화면:
 ## 7. 실험 기록
 
 `runs.jsonl`(git ignore)에 평가 실행마다 한 줄: `time`, `git_commit`, `model_version`, `dataset`, `mode`, `preset`, `metrics`.
+`eval.evalset`은 여기에 `dir`(평가 폴더), `labels_sha256`(라벨 JSON 해시), `scope`, `ocr`(엔진·인식 언어·캐시 사용 장수), `ocr_stats`, `latency`를 더 적는다.
 발표 수치는 반드시 이 파일의 한 줄로 추적 가능해야 한다.
 
 ## 8. 로그 허용 목록 (백엔드)

@@ -36,6 +36,7 @@
 - 미탐 최소화 우선. Stage 0과 Stage 1 중 하나만 잡아도 후보. 정밀도는 Stage 2와 검수 UI가 회복한다.
 - 마스킹은 단색 박스만. 블러·모자이크 금지(복원 공격). 내보내기는 새 캔버스에 재인코딩.
 - 무저장: 이미지와 OCR 텍스트를 디스크·로그에 남기지 않는다. 로그에는 유형·개수·지연만.
+  - 예외는 평가 도구 하나: `eval.evalset --ocr-cache`는 **가짜 값만 든 평가셋**의 OCR 줄을 JSON으로 저장한다(비교 실험이 같은 OCR을 쓰게). git이 무시하는 `out/`이나 저장소 밖에만 쓰고(추적 경로면 실행을 거부한다), 실제 사용자 화면에는 쓰지 않는다. 서버·CLI `mask`에는 캐시가 없다.
 - 테스트·예제·합성 데이터의 시크릿과 개인정보는 전부 가짜 값만 쓴다(`pixelclean/data/synth/fakes.py`가 런타임 생성). 실제 키를 코드나 픽스처에 넣지 않는다.
 - 평가용 데이터(KDPII, SPY, 평가셋 500장)는 학습에 절대 섞지 않는다 — `pixelclean/data/loaders.check_role`이 코드로 막는다.
 
@@ -51,6 +52,7 @@ PIXELCLEAN_MSR_WINDOWS=<창 폴더> .venv/Scripts/python -m pixelclean.detect.fi
 .venv/Scripts/python -m pixelclean.cli mask shot.png               # 서버 없이 이미지 하나 가리기 (scan = 박스 JSON)
 .venv/Scripts/python -m pixelclean.detect.filter.train         # Stage 2 합성 전용 비교군 → models/stage2_synth_only.txt
 .venv/Scripts/python -m pixelclean.eval.msr --split test       # MSR 2026 벤치마크 — PIXELCLEAN_MSR_DIR 필요(저장소 밖)
+.venv/Scripts/python -m pixelclean.eval.evalset --dir evalset/v4dev --split all --dump out/v4dev.jsonl --ocr-cache out/v4dev_ko.json   # 실화면 평가: 미탐(구간)·OCR 기준 미탐·OCR 통계·지연
 .venv/Scripts/python -m pixelclean.detect.model.train --train data/synth_v1.jsonl   # Stage 1 (GPU 권장)
 .venv/Scripts/python -m uvicorn pixelclean.server.app:app --port 8000
 # 프론트는 frontend/ 에 담당자가 새로 만든다(docs/FRONTEND_REQUEST.md). 개발 프록시 /api → :8000
@@ -61,6 +63,7 @@ PIXELCLEAN_MSR_WINDOWS=<창 폴더> .venv/Scripts/python -m pixelclean.detect.fi
 `PIXELCLEAN_MSR_DIR`(MSR 2026 벤치마크 Data 폴더 — 실제 유출 값이 있어 저장소 밖에 두고 값은 출력하지 않는다),
 `PIXELCLEAN_STAGE2_CROSS`(Stage 2 cross-encoder 디렉터리 — 켜면 진위 판별을 LightGBM 대신 이 모델이 한다. MSR test F1 0.914).
 `PIXELCLEAN_MSR_WINDOWS`(MSR 창 파일 폴더 — `python -m pixelclean.data.msr_windows`로 원본 CSV에서 생성. 저장소 밖, 값 출력 금지),
+`PIXELCLEAN_SCOPE`(mvp(기본) = 개발 시크릿만 낸다 | all = 개인정보 박스도. 합성 평가(ablation·e2e)는 코드에서 all을 쓴다),
 `PIXELCLEAN_OCR_THREADS`(OCR 추론 스레드, 기본 4 — 노트북 하이브리드 CPU에서 모든 코어보다 약 20% 빠름. 0 이하면 엔진 기본값).
 
 ## 구조 (저장소 루트 = 이 폴더, Python 패키지 = `pixelclean/`, 프론트 = `frontend/`(담당자 신규 작성, 비어 있음), 평가셋 = `evalset/`(git 제외), 테스트 = `tests/`)
