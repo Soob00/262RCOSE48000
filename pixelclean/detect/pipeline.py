@@ -144,10 +144,11 @@ def detect(blocks: Sequence[Union[Block, str]], mode: Mode = "full", preset: Pre
         if mode == "full":
             candidates = stage2(text, candidates, preset)
         result += extend_wrapped(text, candidates, next_line=not geometric)
+    scope = scope or default_scope()
     if geometric:
-        result = continue_wrapped_lines(list(blocks), result)
+        result = continue_wrapped_lines(list(blocks), result, preset, scope)
     # D4는 제품 경로(full)에서만 — ablation의 룰 행은 규칙 그대로의 출력을 잰다
-    return _apply_policy(texts, result, scope or default_scope(), share_links=mode == "full")
+    return _apply_policy(texts, result, scope, share_links=mode == "full")
 
 
 # OCR은 긴 토큰 안의 '_'를 공백으로 읽고(JWT 서명부 `L9WXuHM_G1cON` → `L9WXuHM G1cON`), 줄바꿈된 값은 다음 줄로 넘어간다.
@@ -274,7 +275,9 @@ def _fragmentish(piece: str, rest: str) -> bool:
         and not _camel_words(letters)
 
 
-def continue_wrapped_lines(blocks: list[Block], spans: list[Span]) -> list[Span]:
+def continue_wrapped_lines(blocks: list[Block], spans: list[Span], preset: Preset = "balanced",
+                           scope: Scope = "all") -> list[Span]:
+    """preset: 이어 붙여 다시 판별할 때(c)도 호출자의 민감도를 쓴다. scope: mvp면 개인정보 스팬은 뒤에서 지워지므로 '덮임'이 아니다."""
     from pixelclean.detect.rules.structural import _char_x
     lines = [(bi, ln, off) for bi, b in enumerate(blocks) for ln, off in zip(b.lines, b.line_offsets())]
     max_right: dict[int, float] = {}
@@ -287,7 +290,10 @@ def continue_wrapped_lines(blocks: list[Block], spans: list[Span]) -> list[Span]
     def covered(bi: int, a: int, b: int) -> bool:
         # 보조 클래스(hash_or_id·placeholder)는 가리지 않으므로 '덮임'이 아니다 — 꼬리 조각을 판별기가 해시로 따로
         # 판정했어도 윗줄 시크릿의 꼬리로 잇는다 (모델 카드 §5 알려진 결함, v2c 줄바꿈 꼬리 미탐)
-        return any(s.block == bi and s.start <= a and s.end >= b and s.type not in AUX_TYPES for s in out)
+        # 범위가 mvp면 개인정보 스팬도 출력에서 빠진다(_apply_policy) — 줄바꿈된 접속 문자열의 꼬리 `pw@host`를 이메일 규칙이
+        # 잡았다고 건너뛰면 꼬리가 그대로 보였다 (v3.8.2)
+        return any(s.block == bi and s.start <= a and s.end >= b and s.type not in AUX_TYPES
+                   and not (scope == "mvp" and s.type in PII_TYPES) for s in out)
 
     def hard(k: int, j: int) -> bool:
         """윗줄이 화면 오른쪽 끝에 닿고 아랫줄이 화면 왼쪽 끝에서 시작: 터미널 하드랩 — 단어처럼 생긴 꼬리(`abeps`)도 잇는다."""
@@ -393,11 +399,11 @@ def continue_wrapped_lines(blocks: list[Block], spans: list[Span]) -> list[Span]
     # (c) 줄바꿈 이어 붙여 다시 보기: 윗줄 + 아랫줄 앞 조각을 한 줄로 이어 규칙·판별기를 다시 돌린다. 줄바꿈이 형식을 깬 경우 —
     #     공급자 접두어·키워드가 잘림(`"sk-p` ↵ `roj-…`, `&pas` ↵ `sword=…`), 길이 조건 미달(`glpat-…kaJ` ↵ `Ekl`),
     #     헤더 값 앞부분이 짧음(`Bearer VavaSlzaKeid` ↵ `6sP58…`) (v2 dev·test 줄바꿈 미탐, 2026-10-28)
-    out += _rejoin_wrapped(blocks, lines, max_right, screen, out, covered)
+    out += _rejoin_wrapped(blocks, lines, max_right, screen, out, covered, preset)
     return out
 
 
-def _rejoin_wrapped(blocks, lines, max_right, screen, out, covered) -> list[Span]:
+def _rejoin_wrapped(blocks, lines, max_right, screen, out, covered, preset: Preset = "balanced") -> list[Span]:
     """줄바꿈 연쇄(최대 4줄: 윗줄 + 꽉 찬 다음 줄들의 앞 조각)를 한 줄로 이어 Stage 0·2를 다시 돌리고, 이음매를 넘는 시크릿을 줄별
     조각으로 되돌린다. '덮였나'는 마스킹 대상(시크릿) 스팬만 본다 — 앞 조각만 본 판별기가 보조 클래스로 내린 JWT 머리
     (`Bearer eyJ…J9.eyJzdWIiOiAiMjExNT` → hash_or_id)를 이어 붙인 판정이 되살린다(v2 dev browser_025)."""
@@ -430,7 +436,7 @@ def _rejoin_wrapped(blocks, lines, max_right, screen, out, covered) -> list[Span
             continue
         cut = len(text)
         cands = merge_spans(stage0(joined, block=bi, use_entropy=False, use_struct=True))
-        for sp in stage2(joined, cands):
+        for sp in stage2(joined, cands, preset):   # 한 줄일 때와 같은 민감도로 판별한다 (v3.8.2)
             if sp.type not in SECRET_TYPES or sp.end <= cut or sp.rule_id == "conn-string":
                 continue   # 접속 문자열 줄바꿈은 (b)가 맡는다(호스트 정규식이 다음 줄 단어 `npm`·`if`까지 삼킨다)
             j1, _, _ = chain[0]

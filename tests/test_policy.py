@@ -160,3 +160,29 @@ def test_pii_is_off_in_mvp_scope():
     text = "연락처 010-2345-6789, 메일 kim.dev@acme.co.kr"
     assert masked(text, scope="mvp") == []
     assert sorted(masked(text, scope="all")) == sorted(["010-2345-6789", "kim.dev@acme.co.kr"])
+
+
+def _block(*rows: str):
+    from pixelclean.schema import Block, TextLine
+    return [Block(lines=[TextLine(text=t, box=(0, 20 * i, 9.0 * len(t), 16)) for i, t in enumerate(rows)])]
+
+
+def test_wrapped_tail_matched_by_pii_rule_is_masked_in_mvp_scope():
+    # 줄바꿈된 접속 문자열의 꼬리 `pw@host`는 이메일 규칙에도 걸린다. mvp 범위에서는 이메일 스팬이 지워지므로
+    # '이미 가려졌다'고 건너뛰면 비밀번호가 그대로 보인다 (v3.8.2)
+    blocks = _block("DATABASE_URL=postgres://admin:", "Tiger1496x@prod-db.internal")
+    got = [(blocks[0].text[sp.start:sp.end], sp.type) for sp in detect(blocks, scope="mvp") if sp.type not in AUX_TYPES]
+    assert got == [("postgres://admin:", "connection_string"), ("Tiger1496x@prod-db.internal", "connection_string")], got
+
+
+def test_wrapped_rejudge_uses_callers_preset(monkeypatch):
+    from pixelclean.detect import pipeline
+    seen = []
+    real = pipeline.stage2
+
+    def spy(text, spans, preset="balanced", *a, **kw):
+        seen.append(preset)
+        return real(text, spans, preset, *a, **kw)
+    monkeypatch.setattr(pipeline, "stage2", spy)
+    detect(_block("curl https://api.acme.io/v1/data?id=7&pas", "sword=Qw8zx21kLm&x=1"), preset="strict")
+    assert seen and set(seen) == {"strict"}, seen
