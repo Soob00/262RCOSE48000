@@ -46,7 +46,7 @@ def main() -> None:
         size = tuple(item.meta["size"])
         for mode in modes:
             t0 = time.perf_counter()
-            spans = detect(item.blocks, mode=mode)
+            spans = detect(item.blocks, mode=mode, scope="all")   # 합성 화면의 정답에 개인정보가 있다 — 기본 범위(mvp)면 전부 미탐으로 센다
             boxes = [b for b in spans_to_boxes(item.blocks, spans, size) if b.masked_by_default]
             detect_ms[mode].append((time.perf_counter() - t0) * 1e3)
             rects = [b.box for b in boxes]

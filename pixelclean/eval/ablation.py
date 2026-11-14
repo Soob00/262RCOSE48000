@@ -48,7 +48,7 @@ def run(n: int = 300, noise: float = 0.0, seed: int = 0, stage1: Stage1Fn | None
             continue  # Stage 1 가중치가 없으면 rules+ai 행은 rules와 같아 의미가 없다
         counts, counts_mvp, missed_slots = Counts(), Counts(), Counter()
         for texts, gold in screens:
-            spans = detect(texts, mode=mode, stage1=stage1)
+            spans = detect(texts, mode=mode, stage1=stage1, scope="all")   # 확장 클래스(개인정보) 표도 내므로 기본 범위(mvp)를 쓰지 않는다
             # 화면 단위로 집계해야 zero-leak이 "이미지당"이 된다: 블록 오프셋을 화면 전체 오프셋으로 편다
             offsets = [sum(len(t) + 1 for t in texts[:i]) for i in range(len(texts))]
             g_all = [(s + offsets[i], e + offsets[i], t) for i, g in enumerate(gold) for s, e, t in g]

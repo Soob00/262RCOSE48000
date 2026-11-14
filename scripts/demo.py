@@ -32,7 +32,7 @@ def show(title: str, text: str) -> None:
     print(f"\n=== {title} ===")
     print(text)
     for mode, label in MODES:
-        spans = [s for s in detect([text], mode=mode) if s.type not in ("placeholder", "hash_or_id")]
+        spans = [s for s in detect([text], mode=mode, scope="all") if s.type not in ("placeholder", "hash_or_id")]
         found = ", ".join(f"{s.type}«{text[s.start:s.end]}»" for s in spans) or "(없음)"
         print(f"  [{label:9s}] {found}")
 
