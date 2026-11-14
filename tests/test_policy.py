@@ -162,6 +162,29 @@ def test_pii_is_off_in_mvp_scope():
     assert sorted(masked(text, scope="all")) == sorted(["010-2345-6789", "kim.dev@acme.co.kr"])
 
 
+@pytest.mark.parametrize("text", ["PWD=/home/ubuntu/app", "pwd: /srv/app", "PWD=C:\\Users\\dev\\app", "PWD=~/work/api"])
+def test_d3_does_not_rescue_working_directory_paths(text):
+    # `env` 출력의 PWD는 작업 폴더다. 판별기가 내린 것을 D3가 비밀번호로 되살리면 터미널 화면마다 경로가 가려진다 (v3.8.2)
+    assert masked(text) == []
+
+
+def test_d3_still_rescues_literal_passwords_next_to_paths():
+    assert masked("DB_PASSWORD=admin") == ["admin"]
+    assert masked("password: 1234") == ["1234"]
+
+
+def test_d3_exempt_path_skips_keywordless_chat_candidates(monkeypatch):
+    # 판별기가 예시값(p > 0.8)이라고 본 후보: 비밀번호 전용 자리(-p 플래그)는 가리되 확인 필요, 키워드 없는 대화 줄 후보는 내린다
+    from pixelclean.detect import filter as stage2_mod
+    from pixelclean.schema import Span
+    monkeypatch.setattr(stage2_mod, "classify", lambda *a, **kw: (0.05, 0.9, 0.05))
+    text = "Summer940!!"
+    mk = lambda rid: Span(start=0, end=len(text), type="password", confidence=0.6, source="rule", rule_id=rid)
+    flag, chat = stage2_mod.stage2(text, [mk("struct-flag")]), stage2_mod.stage2(text, [mk("ctx-chat")])
+    assert (flag[0].type, flag[0].reason) == ("password", "needs_review")
+    assert (chat[0].type, chat[0].reason) == ("placeholder", None)
+
+
 def _block(*rows: str):
     from pixelclean.schema import Block, TextLine
     return [Block(lines=[TextLine(text=t, box=(0, 20 * i, 9.0 * len(t), 16)) for i, t in enumerate(rows)])]

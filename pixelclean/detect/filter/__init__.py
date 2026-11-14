@@ -208,18 +208,24 @@ def stage2(text: str, spans: list[Span], preset: str = "balanced", model_path: P
                 and sp.source != "model" and sp.confidence >= 0.95):
             # 접두어가 고정된 공급자 규칙은 형식 자체가 증거 — placeholder 여부만 본다
             g, p, _ = classify(text, sp.start, sp.end, model_path, sp.rule_id)
-            if p > 0.8 and (sp.type == "password" or (sp.rule_id == "conn-string" and _CONN_USERINFO.search(cand))):
+            if p > 0.8 and ((sp.type == "password" and sp.rule_id != "ctx-chat")
+                            or (sp.rule_id == "conn-string" and _CONN_USERINFO.search(cand))):
                 # 룰북 v3.8.1 D3: 비밀번호 자리(자격증명 든 URL 포함)를 확률만 보고 예시값으로 내리지 않는다 — 가리되 확인 필요.
-                # 규칙으로 확실한 예시값(템플릿·로컬 호스트의 단어)은 위 _placeholder_conn·_HARD_PLACEHOLDER가 먼저 거른다
+                # 규칙으로 확실한 예시값(템플릿·로컬 호스트의 단어)은 위 _placeholder_conn·_HARD_PLACEHOLDER가 먼저 거른다.
+                # ctx-chat은 자리가 아니다: 키워드·라벨·질문 없이 대화 줄의 모양만으로 올린 후보라 판별기 판정을 따른다 (v3.8.2)
                 out.append(sp.model_copy(update={"reason": "needs_review"}))
             else:
                 out.append(sp.model_copy(update={"type": "placeholder"}) if p > 0.8 else sp)
             continue
-        from pixelclean.detect.rules.structural import _codeish, literal_password_slot
+        from pixelclean.detect.rules.structural import _PATH_VALUE, _codeish, literal_password_slot
         key = re.search(r"([A-Za-z_][\w .\-]{0,40}?)\s*[\"']?\s*(?::=|[:=])\s*[\"'`]*$", text[text.rfind("\n", 0, sp.start) + 1:sp.start])
         if key and re.search(r"(?i)example|sample|dummy|fake|mock", key.group(1)):
             # 키 이름이 예시임을 밝힌 값(`API_KEY_SAMPLE: …`, `example_key=…`) — 형식 규칙이 아닌 후보만 (v3.5)
             out.append(sp.model_copy(update={"type": "placeholder", "confidence": 0.9}))
+            continue
+        if key and sp.type == "password" and key.group(1).split()[-1].lower() == "pwd" and _PATH_VALUE.fullmatch(cand.strip("\"'`")):
+            # 셸 변수 PWD(작업 폴더)의 경로 값 — 판별기가 통과시켜도 비밀번호가 아니다. 다른 키(`DB_PASSWORD=/x9Kq`)는 건드리지 않는다 (v3.8.2)
+            out.append(sp.model_copy(update={"type": "hash_or_id", "confidence": 0.9}))
             continue
         if _codeish(cand.strip("\"'`")):
             # `token[:-1]`, `n.lower()`, `OAuthFlowClientCredentials` — 코드 식·식별자 (시크릿 없는 코드 5만 조각 오탐, 2026-10-27)

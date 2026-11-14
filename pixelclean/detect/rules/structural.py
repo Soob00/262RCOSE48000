@@ -235,6 +235,10 @@ def _weak_pw_key(word: str) -> bool:
                for parts in (_parts(word), plain))
 
 
+# 파일 경로 모양: `/a/b`, `~/a`, `./a`, `C:\a\b` — 구분자로 나뉜 이름들뿐이고 비밀번호 기호(! @ # $ …)가 없다
+_PATH_VALUE = re.compile(r"(?:[A-Za-z]:[\\/]|~?/|\.{1,2}[\\/])(?:[\w.\-~]+[\\/]?)*")
+
+
 def literal_password_slot(text: str, s: int, e: int) -> bool:
     """비밀번호 자리 값이 코드의 변수·식이 아니라 적어 둔 값(리터럴)인가 — 룰북 D2(약한 값 후보)·D3(판별기 구제)의 조건.
     따옴표 값, URL 파라미터, 대문자 환경변수 키(`DB_PASSWORD=admin`), YAML·라벨의 쌍점(`password: admin`), 줄 맨 앞·`;` 뒤의
@@ -243,6 +247,8 @@ def literal_password_slot(text: str, s: int, e: int) -> bool:
     v = text[s:e]
     if re.search(r"[\[\](){},\s]", v) or _codeish(v.strip("\"'`")) or _norm(v) in _PW_KEYWORDS:
         return False   # 식·식별자, 그리고 `password=password`(변수 전달)·`password: password`(문서 예시)
+    if _PATH_VALUE.fullmatch(v.strip("\"'`")):
+        return False   # 셸의 작업 폴더 `PWD=/home/ubuntu/app`, CI 로그 `pwd: /srv/app` — 키워드 `pwd`와 이름이 같을 뿐이다 (v3.8.2)
     after = text[e:e + 3]
     prefix = text[text.rfind("\n", 0, s) + 1:s]
     if re.search(r"[?&][\w\-]+=$", prefix):
