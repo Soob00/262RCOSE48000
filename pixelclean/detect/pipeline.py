@@ -102,9 +102,11 @@ def _apply_policy(texts: list[str], spans: list[Span], scope: Scope, share_links
     for sp in spans:
         if scope == "mvp" and sp.type in PII_TYPES:
             continue
-        # 공유 링크 안의 후보(문서 ID를 엔트로피가 잡은 것 등)는 링크 박스 하나로 바꾼다. 링크 속 토큰·서명 파라미터 값은 그대로 가린다
+        # 공유 링크 안의 후보(문서 ID를 엔트로피가 잡은 것 등)는 링크 박스 하나로 바꾼다. 링크 속 토큰·서명 파라미터 값은 그대로 가린다:
+        # 파라미터 자리(struct-url)뿐 아니라 형식이 증거인 규칙(공급자 토큰·JWT)도 — 병합에서 신뢰도 높은 공급자 규칙이
+        # struct-url을 이기므로 rule_id만 보면 `?token=ghp_…`가 버려졌다 (v3.8.2)
         if any(a <= sp.start and sp.end <= b for a, b in links.get(sp.block, ())) and \
-                not (sp.rule_id == "struct-url" and sp.type in SECRET_TYPES):
+                not (sp.type in SECRET_TYPES and (sp.rule_id == "struct-url" or _format_rule(sp))):
             continue
         if sp.type == "password" and (sp.rule_id or "").startswith("struct-"):
             text = texts[sp.block]

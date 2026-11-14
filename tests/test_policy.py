@@ -136,6 +136,17 @@ def test_d4_token_parameter_inside_share_link_is_still_masked():
     assert any(sp.reason == "share_link" for _, sp in got)
 
 
+@pytest.mark.parametrize("secret", [
+    "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8",   # 공급자 규칙이 struct-url을 이긴다 — rule_id가 달라도 가린다
+    "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+])
+def test_d4_provider_token_inside_share_link_is_still_masked(secret):
+    link = f"https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789/edit?access_token={secret}"
+    got = spans(link)
+    assert [v for v, sp in got if sp.type not in AUX_TYPES] == [secret], got
+    assert any(sp.reason == "share_link" for _, sp in got)
+
+
 # ---- 룰북 5절: 가리지도 표시하지도 않는 것 ----
 
 def test_lone_hostname_is_not_masked():
