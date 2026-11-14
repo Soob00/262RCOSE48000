@@ -1,6 +1,7 @@
 // 백엔드 계약: docs/contracts.md 2절. 개발 서버가 /api → localhost:8000 으로 넘긴다.
 export type Source = 'rule' | 'model' | 'both'
 export type Preset = 'strict' | 'balanced' | 'relaxed'
+export type Reason = 'needs_review' | 'share_link'
 
 // 민감도 프리셋(FRONTEND_REQUEST 3-2절). 임계값은 백엔드 presets.yaml에만 있고 프론트는 이름만 보낸다.
 // GET /meta가 생기면 목록과 기본값을 거기서 받는다
@@ -18,6 +19,8 @@ export interface DetectBox {
   box: [number, number, number, number] // 원본 이미지 픽셀 x, y, w, h
   source: Source
   masked_by_default: boolean
+  // 계약 1.2: needs_review = 가렸지만 확인 필요(D3), share_link = 문서 공유 링크(D4, 회색). 없으면 null
+  reason?: Reason | null
 }
 
 export interface LatencyMs {

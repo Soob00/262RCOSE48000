@@ -45,3 +45,15 @@ test('이동은 이미지 밖으로 나가지 않고, 거꾸로 끈 드래그도
   assert.deepEqual(moveBy([90, 5, 20, 10], 50, -50, [100, 100]), [80, 0, 20, 10])
   assert.deepEqual(fromCorners(30, 40, 10, 15), [10, 15, 20, 25])
 })
+
+test('서버가 준 근거(reason)를 버리지 않는다: 확인 필요는 그대로, 공유 링크는 표시 타입을 바꾼다', () => {
+  const [review, link, plain] = fromResponse([
+    raw({ type: 'password', reason: 'needs_review' }),
+    raw({ type: 'hash_or_id', masked_by_default: false, reason: 'share_link' }),
+    raw(),
+  ])
+  assert.deepEqual([review.type, review.reason, review.masked], ['password', 'needs_review', true])
+  assert.deepEqual([link.type, link.reason, link.masked], ['share_link', 'share_link', false])
+  assert.equal(plain.reason, null)
+  assert.equal(manualBox('m0', [1, 1, 5, 5]).reason, null)
+})

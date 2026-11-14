@@ -1,4 +1,4 @@
-import type { DetectBox, Source } from './api.ts'
+import type { DetectBox, Reason, Source } from './api.ts'
 
 export type Rect = [number, number, number, number] // 원본 이미지 픽셀 x, y, w, h
 
@@ -11,6 +11,7 @@ export interface Box {
   source: Source | 'manual'
   maskedByDefault: boolean
   masked: boolean // 켜짐 = 내보낼 때 가린다
+  reason: Reason | null // 서버가 준 근거. needs_review면 목록에 '확인 필요'를 붙인다
   text: string // 라벨링 모드에서 주석자가 적는 화면 속 가짜 값. 서버는 글자를 주지 않는다
 }
 
@@ -21,12 +22,14 @@ export function fromResponse(boxes: DetectBox[]): Box[] {
     return {
       id,
       spanId: b.span_id || id,
-      type: b.type,
+      // 공유 링크(D4)는 서버가 hash_or_id + reason으로 보낸다 — 화면에는 '공유 링크'로 보여 준다(taxonomy의 라벨 전용 타입)
+      type: b.reason === 'share_link' ? 'share_link' : b.type,
       confidence: b.confidence,
       box: b.box,
       source: b.source,
       maskedByDefault: b.masked_by_default,
       masked: b.masked_by_default,
+      reason: b.reason ?? null,
       text: '',
     }
   })
@@ -34,7 +37,7 @@ export function fromResponse(boxes: DetectBox[]): Box[] {
 
 // 사용자가 드래그로 추가한 박스. 기본 켜짐이고, 다시 /detect를 해도 남는다
 export function manualBox(id: string, box: Rect): Box {
-  return { id, spanId: id, type: 'manual', confidence: null, box, source: 'manual', maskedByDefault: true, masked: true, text: '' }
+  return { id, spanId: id, type: 'manual', confidence: null, box, source: 'manual', maskedByDefault: true, masked: true, reason: null, text: '' }
 }
 
 // 다시 탐지하면(프리셋 변경) 서버 박스는 새 결과로 전부 바꾸고, 사용자가 직접 추가한 박스만 남긴다

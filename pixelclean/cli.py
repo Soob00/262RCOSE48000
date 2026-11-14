@@ -65,7 +65,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "scan":
         from pixelclean.detect.filter import model_version
         json.dump({"image_size": img.size, "latency_ms": ms, "model_version": model_version(),
-                   "boxes": [{"type": b.type, "confidence": b.confidence, "box": b.box, "masked_by_default": b.masked_by_default}
+                   "boxes": [{"type": b.type, "confidence": b.confidence, "box": b.box, "masked_by_default": b.masked_by_default,
+                              "reason": b.reason}
                              for b in boxes]}, sys.stdout, ensure_ascii=False, indent=1)
         print()
         return 0

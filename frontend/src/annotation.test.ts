@@ -4,7 +4,7 @@ import { buildAnnotation, problems, type ScreenMeta } from './annotation.ts'
 import { type Box, linkSpans, manualBox, unlinkBox } from './boxes.ts'
 
 const box = (id: string, type: string, rect: Box['box'], text = ''): Box => ({
-  id, spanId: id, type, confidence: 0.9, box: rect, source: 'rule', maskedByDefault: true, masked: true, text,
+  id, spanId: id, type, confidence: 0.9, box: rect, source: 'rule', maskedByDefault: true, masked: true, reason: null, text,
 })
 const meta: ScreenMeta = { file: 'term_012.png', screenKind: 'terminal', conditions: ['wrapped', 'dark'], annotator: ' A ' }
 
