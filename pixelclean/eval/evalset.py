@@ -9,6 +9,7 @@
 
 OCR 통계(정답 값 `text`가 있는 라벨만): 줄 검출(정답 박스 위에 OCR 줄이 있나) · 무오류(값이 그대로 읽혔나) · 글자 오류율.
 탐지기가 보는 텍스트(조각을 이은 줄)로 잰다. "OCR 기준 미탐" = 무오류로 읽힌 값만 분모로 한 미탐률(주 KPI).
+미탐 단계(마지막 모드가 full일 때): 놓친 값이 OCR·후보 생성·판별기·정책·줄바꿈 가운데 어디서 떨어졌는지 — eval/attrib.py.
 --dump는 화면·값 단위 결과를 남긴다(짝 비교·미탐 검수용, 값 글자는 쓰지 않는다).
 --ocr-cache에는 화면의 OCR 텍스트가 그대로 들어간다(평가셋은 가짜 값) — git이 무시하는 경로(out/, 저장소 밖)에만 둔다.
 """
@@ -30,6 +31,7 @@ from pixelclean.blocks.backmap import spans_to_boxes
 from pixelclean.blocks.merge import merge_lines
 from pixelclean.detect.filter import model_version
 from pixelclean.detect.pipeline import default_scope, detect, normalize_ocr_text
+from pixelclean.eval.attrib import LABELS, STAGES, attribute, trace
 from pixelclean.eval.metrics import OVERLAP, box_coverage, box_iou, masked_area, percentile, substring_edit_distance, wilson
 from pixelclean.ocr.engine import load_engine, run_ocr
 from pixelclean.schema import SECRET_TYPES, TextLine
@@ -147,6 +149,7 @@ def main() -> None:
     n_img = n_neg = link_n = 0
     ocr_n = ocr_found = ocr_exact = ocr_dist = ocr_len = miss_read = 0
     ocr_ms = []
+    stage_n, stage_read = Counter(), Counter()   # 미탐 단계 분해(full 모드) · 그중 OCR 무오류 값
     digest = hashlib.sha256()
     if args.dump:
         args.dump.parent.mkdir(parents=True, exist_ok=True)
@@ -220,13 +223,20 @@ def main() -> None:
                 gray_links = [b.box for b in out if b.reason == "share_link"]
                 link_gray[m] += sum(box_coverage(g, gray_links) >= OVERLAP for g in links)
                 link_masked[m] += sum(any(box_iou(p, g) > 0 for p in rects) for g in links)
-                missed = []
+                missed, stages, tr = [], {}, None
                 for key, bs in spans.items():
-                    if any(box_coverage(tuple(b["box"]), rects) < OVERLAP for b in bs):
+                    cover = [box_coverage(tuple(b["box"]), rects) for b in bs]
+                    if any(c < OVERLAP for c in cover):
                         miss[m][key[1]] += 1
                         miss_kind[m][kind] += 1
                         missed.append(key[0])
                         miss_read += m == full and key in read and read[key][1]
+                        if m == full == "full":   # 단계 분해는 제품 경로에서만 뜻이 있다
+                            tr = tr or trace(blocks, scope=args.scope)
+                            stage, why = attribute(blocks, tr, bs, cover, read.get(key))
+                            stages[key[0]] = [stage, why]
+                            stage_n[stage] += 1
+                            stage_read[stage] += bool(key in read and read[key][1])
                 zero_leak[m] += not missed
                 n_fp = sum(all(box_iou(p, g) == 0 for g in all_gold) for p in rects)
                 pred_n[m] += len(rects)
@@ -237,7 +247,7 @@ def main() -> None:
                 if not spans:
                     neg_boxes[m] += len(rects)
                 row["modes"][m] = {"missed": missed, "pred": len(rects), "fp": n_fp, "needs_review": n_review,
-                                   "masked_area": round(a, 5), "excess_area": round(e, 5)}
+                                   "masked_area": round(a, 5), "excess_area": round(e, 5), **({"stages": stages} if stages else {})}
             if dump:
                 dump.write(json.dumps(row, ensure_ascii=False) + "\n")
     finally:   # 중간에 죽어도 그때까지의 OCR 결과와 덤프는 남긴다
@@ -281,6 +291,10 @@ def main() -> None:
                "miss_read": miss_read, "miss_rate_read": miss_read / max(1, ocr_exact), "miss_read_ci": [round(lo, 4), round(hi, 4)]}
         print(f"\nOCR(정답 값 {ocr_n}개): 줄 검출 {ocr['line_found']:.1%} · 무오류 {ocr['exact']:.1%} · 글자 오류율 {ocr['cer']:.2%}")
         print(f"OCR 기준 미탐({full}): {miss_read}/{ocr_exact} = {ocr['miss_rate_read']:.1%} ({lo:.1%}–{hi:.1%})")
+    if stage_n:
+        rows[full]["miss_stages"] = {s: stage_n[s] for s in STAGES if stage_n[s]}
+        print(f"미탐 단계({full}, {sum(stage_n.values())}건 · 괄호는 OCR 무오류 값): "
+              + " · ".join(f"{LABELS[s]} {stage_n[s]}({stage_read[s]})" for s in STAGES if stage_n[s]))
     lat = {"ocr_ms_p50": percentile(ocr_ms, 0.5), "ocr_ms_p90": percentile(ocr_ms, 0.9), "ocr_measured": len(ocr_ms),
            "detect_ms_p50": percentile(det_ms[full], 0.5), "detect_ms_p90": percentile(det_ms[full], 0.9)}
     print(f"\n지연 ms — 탐지({full}) p50 {lat['detect_ms_p50']:.0f} · p90 {lat['detect_ms_p90']:.0f} / "
