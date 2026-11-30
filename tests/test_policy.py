@@ -173,6 +173,21 @@ def test_d3_still_rescues_literal_passwords_next_to_paths():
     assert masked("password: 1234") == ["1234"]
 
 
+def test_path_check_is_linear_time():
+    # v3.8.2의 경로 정규식은 `/`로 시작하고 경로가 아닌 값에서 글자 하나마다 두 배씩 느려졌다(40자면 끝나지 않는다 — 서버가 멈춘다).
+    # 26자면 옛 정규식은 몇 초, 고친 것은 마이크로초다
+    import time
+    from pixelclean.detect.rules.structural import _PATH_VALUE
+    t0 = time.perf_counter()
+    assert not _PATH_VALUE.fullmatch("/" + "AbCdEfGhIjKlMnOpQrStUvWxYz" + "+x")
+    assert _PATH_VALUE.fullmatch("/usr/local/lib/python3.10/site-packages/some-package_name/")
+    assert not _PATH_VALUE.fullmatch("/a//b")                     # 구분자가 겹치면 경로로 보지 않던 것도 그대로
+    assert time.perf_counter() - t0 < 0.5
+    # `/`로 시작하는 base64 비밀번호는 경로가 아니다 — 가린다
+    value = "/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789+x"
+    assert masked(f"DB_PASSWORD={value}") == [value]
+
+
 def test_d3_exempt_path_skips_keywordless_chat_candidates(monkeypatch):
     # 판별기가 예시값(p > 0.8)이라고 본 후보: 비밀번호 전용 자리(-p 플래그)는 가리되 확인 필요, 키워드 없는 대화 줄 후보는 내린다
     from pixelclean.detect import filter as stage2_mod
