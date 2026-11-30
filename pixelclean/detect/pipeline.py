@@ -384,16 +384,10 @@ def continue_wrapped_lines(blocks: list[Block], spans: list[Span], preset: Prese
             continue
         k = at_end.get((sp.block, sp.end))
         if sp.rule_id == "conn-string" and _COMPLETE_CONN.search(blocks[sp.block].text[sp.start:sp.end]):
-            # 포트·경로까지 끝난 접속 문자열: 다음 줄은 새 명령이다(`+curl …`, v2 test browser_130). 단, 화면 오른쪽 끝에서 잘려
-            # 경로의 꼬리 몇 글자만 다음 줄 왼쪽 끝에 혼자 남은 것(`…:27017/ticke` ↵ `ts`)은 잇는다 (v3.11, 잡음 벤치마크 4건)
-            j = None if k is None else _wrap_below(lines, k, max_right, screen)
-            if j is not None and hard(k, j):
-                t = lines[j][1].text.strip()
-                if re.fullmatch(r"[A-Za-z0-9_\-.]{2,12}", t) and t.lower() not in _SHORT_WORDS and not t.isdigit() \
-                        and not covered(lines[j][0], lines[j][2], lines[j][2] + len(lines[j][1].text.rstrip())):
-                    a = lines[j][2] + len(lines[j][1].text) - len(lines[j][1].text.lstrip())
-                    out.append(sp.model_copy(update={"block": lines[j][0], "start": a, "end": lines[j][2] + len(lines[j][1].text.rstrip()),
-                                                     "rule_id": "wrap-line"}))
+            # 포트·경로까지 끝난 접속 문자열: 다음 줄은 새 명령이다(`+curl …`, v2 test browser_130).
+            # 화면 끝에서 잘린 경로의 꼬리(`…:27017/ticke` ↵ `ts`)를 잇는 규칙을 v3.11에 넣었다가 뺐다(v3.11.1): 잡음 벤치마크의
+            # 좁은 터미널 4건은 회복했지만, 레드팀 실사용 R1의 관리 화면 3장에서 접속 문자열 아래 줄(다음 행의 첫 칸)을 가렸다.
+            # 끝난 접속 문자열 아래의 짧은 줄이 꼬리인지 다음 행인지는 글자와 배치만으로 가릴 수 없다
             continue
         x_hang = None
         if k is not None and lines[k][2] <= sp.start:

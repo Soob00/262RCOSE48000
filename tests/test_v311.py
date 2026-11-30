@@ -105,14 +105,12 @@ def test_short_last_line_of_a_value_wrapped_over_several_lines():
     assert leaked(raw, ["4bIQHdUiOmixkwP9qqSixx2pwijPZZBDiEYwhLo9AhP", "ycmd"]) == []
 
 
-def test_hard_wrapped_tail_of_a_complete_connection_string():
+def test_short_line_below_a_complete_connection_string_is_left_alone():
+    # 포트·경로까지 끝난 접속 문자열 아래의 짧은 줄은 잇지 않는다 — 화면 끝에서 잘린 경로의 꼬리(`…/ticke` ↵ `ts`)일 수도 있지만
+    # 표의 다음 행 첫 칸일 수도 있다. 잇는 규칙은 레드팀 실사용 R1에서 오탐 박스 3개를 냈다(v3.11 → v3.11.1에서 뺌)
     url = "mongodb://indexer:Harbor_4821*@store-1:27017/ticke"
     raw = [L("$ cat .env.production", 22, 28, 150, 16), L("4 " + url, 21, 46, 376, 16), L("ts", 22, 67, 19, 14), L("5 LOG_LEVEL=info", 21, 86, 115, 16)]
-    assert leaked(raw, [url, "ts"]) == []
-    # 꽉 차지 않은 줄 아래의 짧은 줄은 새 줄이다
-    raw = [L("mongodb://indexer:Harbor_4821*@store-1:27017/tickets", 22, 46, 380, 16), L("ts", 22, 67, 19, 14),
-           L("이 줄은 화면 오른쪽 끝까지 이어지는 긴 설명 문장입니다 정말로 길게 씁니다 아주 길게", 22, 90, 700, 16)]
-    assert leaked(raw, ["ts"]) == ["ts"]
+    assert leaked(raw, [url, "ts"]) == ["ts"]
 
 
 def test_single_letter_left_by_a_hard_wrap():
