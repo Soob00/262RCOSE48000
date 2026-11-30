@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>PixelClean 탐지 룰북 v3.8.1</title>
+<style>
+  @page { size: A4; margin: 13mm 13mm 13mm; }
+  :root {
+    --ink: #1a1a1a; --quiet: #5f6368; --rule: #d9d9d9; --rule-strong: #1a1a1a;
+    --chip: #f1f3f4; --red: #d93025; --blue: #1a56db; --amber: #b06000; --amber-bg: #fef7e0;
+    --gray: #80868b; --panel: #f6f7f8;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; color: var(--ink); background: #fff;
+         font-family: Pretendard, "Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+         font-size: 9pt; line-height: 1.5; }
+  code { font-family: Consolas, "D2Coding", "SFMono-Regular", monospace; font-size: 8.4pt;
+         background: var(--chip); padding: 0 3px; border-radius: 3px; white-space: nowrap; }
+  header { display: flex; justify-content: space-between; align-items: flex-end;
+           border-bottom: 2px solid var(--rule-strong); padding-bottom: 5px; }
+  h1 { font-size: 19pt; margin: 0; font-weight: 700; letter-spacing: -0.3px; white-space: nowrap; }
+  h1 span { font-weight: 400; color: var(--quiet); }
+  .meta { text-align: right; color: var(--quiet); font-size: 8.4pt; line-height: 1.45; }
+  .flow { display: flex; flex-wrap: nowrap; align-items: center; gap: 5px; margin: 10px 0 8px; font-size: 8.2pt; white-space: nowrap; }
+  .flow .step { border: 1px solid var(--rule); border-radius: 4px; padding: 1px 7px; background: var(--panel); }
+  .flow .step.key { border-color: var(--ink); background: #fff; font-weight: 600; }
+  .flow .arrow { color: var(--quiet); }
+  .principles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 0 4px; }
+  .principles div { background: var(--panel); border-radius: 6px; padding: 7px 10px; font-size: 8.5pt; }
+  .principles b { display: block; font-size: 9pt; margin-bottom: 1px; }
+  h2 { font-size: 12pt; margin: 14px 0 4px; display: flex; align-items: center; gap: 6px; }
+  h2::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--sq, var(--ink)); }
+  h2 small { font-size: 8.4pt; font-weight: 400; color: var(--quiet); }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  td code { white-space: normal; overflow-wrap: anywhere; }
+  th { text-align: left; font-weight: 500; color: var(--quiet); font-size: 8.3pt;
+       border-bottom: 1.5px solid var(--rule-strong); padding: 4px 6px; }
+  td { vertical-align: top; border-bottom: 1px solid var(--rule); padding: 6px 6px; }
+  td:first-child { font-weight: 700; }
+  tr { break-inside: avoid; }
+  .b { display: inline-block; font-size: 7.3pt; font-weight: 700; border-radius: 3px; padding: 0 4px;
+       margin: 0 2px 0 0; line-height: 1.55; white-space: nowrap; vertical-align: 1px; }
+  .b.d { background: var(--blue); color: #fff; }
+  .b.mask { background: var(--ink); color: #fff; }
+  .b.gray { border: 1px dashed var(--gray); color: var(--quiet); background: #fff; }
+  .b.review { border: 1px solid var(--red); color: var(--red); background: #fff; }
+  .b.ext { background: var(--amber-bg); color: var(--amber); border: 1px dashed var(--amber); }
+  .red { color: var(--red); }
+  .quiet { color: var(--quiet); }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; column-gap: 16px; }
+  .grid2 table td:first-child { width: 96px; white-space: nowrap; }
+  .break { break-before: page; margin-top: 0; }
+  .panels { display: grid; grid-template-columns: 1.2fr 1fr 1fr; gap: 10px; margin-top: 14px; break-inside: avoid; }
+  .panel { background: var(--panel); border-radius: 6px; padding: 9px 11px; font-size: 8.5pt; }
+  .panel b.t { display: block; font-size: 9pt; margin-bottom: 3px; }
+  ol.steps { margin: 1px 0 0; padding-left: 14px; }
+  .foot { margin-top: 12px; font-size: 8.2pt; color: var(--quiet); }
+  col.c1 { width: 13%; } col.c2 { width: 26%; } col.c3 { width: 20%; } col.c4 { width: 41%; }
+  h2 { white-space: nowrap; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>PixelClean 탐지 룰북 <span>v3.8.1</span></h1>
+  <div class="meta">Soob00/pixelclean · 코드 <code>rules-v3.8.1</code> <code>ce6a621</code><br>
+    2026-11-06 확정 (결정 D1~D4) · v3.8 형식 정리 2026-11-30</div>
+</header>
+
+<div class="flow">
+  <span class="step">OCR</span><span class="arrow">→</span>
+  <span class="step key">후보 생성 (규칙 하나만 걸려도)</span><span class="arrow">→</span>
+  <span class="step key">판별기: 진짜 / 예시값 / 해시</span><span class="arrow">→</span>
+  <span class="step">줄바꿈 꼬리 잇기</span><span class="arrow">→</span>
+  <span class="step">범위 · 공유 링크</span><span class="arrow">→</span>
+  <span class="step">박스 마스킹</span>
+</div>
+
+<div class="principles">
+  <div><b>애매하면 가린다</b>더 가리면 손해는 클릭 한 번. 덜 가리면 공유하는 순간 유출되고 되돌릴 수 없다.</div>
+  <div><b>예외: 너무 흔한 값</b>해시·ID처럼 화면에 매우 많아서 다 가리면 화면을 쓸 수 없는 값은 가리지 않는다.</div>
+  <div><b>박스는 세 가지</b><span class="b mask">가림</span>단색으로 칠함 · <span class="b gray">회색</span>표시만, 검수에서 켤 수 있음 ·
+    <span class="b review">확인 필요</span>가리되 표시</div>
+</div>
+
+<h2 style="--sq: var(--red)">시크릿 <small>MVP 범위 · <span class="b d">D1</span>~<span class="b d">D4</span> 표시가 v3.8에서 달라진 곳</small></h2>
+<table>
+  <colgroup><col class="c1"><col class="c2"><col class="c3"><col class="c4"></colgroup>
+  <tr><th>종류</th><th>가리는 것</th><th>방법</th><th>특이사항</th></tr>
+  <tr>
+    <td>API 키 · 토큰</td>
+    <td>AWS <code>AKIA…</code>, GitHub <code>ghp_</code>, Slack <code>xoxb-</code>, Stripe <code>sk_live</code>, OpenAI, JWT,
+      <code>Bearer …</code>, 키 이름 뒤의 값, URL 속 <code>?token=</code></td>
+    <td>gitleaks 222개 규칙 + OCR 오독 보정 · 키 이름 뒤 자리</td>
+    <td>형식 자체가 증거라 예시값만 아니면 가림. <code>_</code>를 공백·점으로 잘못 읽어도 잡음.
+      해시처럼 생겨도 시크릿 키 이름 바로 뒤면 가림(<code>client_secret = 9f8e…</code>). 줄바꿈되면 모든 줄</td>
+  </tr>
+  <tr>
+    <td>비밀번호</td>
+    <td><code>PW=값</code> · <code>-p 값</code> · <code>admin/값</code> · <code>비번 값</code> · 라벨 옆·아래 칸 · 표 열.
+      값만 가림</td>
+    <td>키워드 뒤 자리 + 화면 배치 (키워드 오타 1~2자 허용)</td>
+    <td>형식이 없어서 자리로 판단. 쿼리 <code>?token=</code>, SQL, .pgpass도 포함.<br>
+      <span class="b d">D2</span>약한 값도 가림: <code>DB_PASSWORD=admin</code>, <code>DB_PASSWORD=1234</code> — 호스트가 없어 예시인지 알 수 없다.
+      분명한 비밀번호 키 + 적어 둔 값일 때, 4자부터 (코드의 <code>password = username</code>은 아님).<br>
+      <span class="b d">D3</span>판별기가 확률만 보고 예시값·해시로 내려도 가리고 <span class="b review">확인 필요</span>
+      (<code>password: mypassword99</code>). 비밀번호 타입만.<br>
+      <span class="quiet">아직 못 잡음: <code>비번 1234</code>·<code>-padmin</code>(할당 꼴이 아닌 자리의 약한 값), <code>pw: abcd</code>, 값이 키 이름과 같은 <code>password: password</code></span></td>
+  </tr>
+  <tr>
+    <td>비밀번호<br>(채팅)</td>
+    <td>카톡·Slack 대화 속 값</td>
+    <td>대화 줄 판별 + 질문 문맥</td>
+    <td>뚜렷한 비밀번호 모양(숫자 + 기호 또는 대소문자 섞임)은 대화 줄이면 키워드 없이도 잡음.
+      <code>panda7137</code>처럼 소문자+숫자인 값은 "비번 뭐였지?" 아래 5줄 안에서만. 레포·아이디·와이파이 언급 줄은 제외</td>
+  </tr>
+  <tr>
+    <td>접속 문자열 <span class="b d">D1</span></td>
+    <td><code>user:비밀번호@host</code>가 든 URL <b>전체</b> — postgres, mysql, mongodb, redis, jdbc에 더해
+      https·ftp·smb·ssh·git·ldap 등 모든 스킴. 사용자명 없는 <code>redis://:pw@host</code>도</td>
+    <td>정규식 (OCR 오독 허용)</td>
+    <td>JDBC 쿼리·ADO.NET(<code>password=값&amp;</code>, <code>Password=값;</code>)은 비밀번호 <b>값만</b> — 끝이 분명하다.<br>
+      <span class="b d">D2</span>단어형 비밀번호(<code>password</code> <code>admin</code> <code>changeme</code> 등 18개)는 호스트가
+      <code>localhost</code> <code>127.0.0.1</code> <code>::1</code> <code>example.*</code> <code>&lt;host&gt;</code>일 때만
+      <span class="b gray">회색</span>. <code>root:admin@prod-db.internal</code>, 사설 IP, compose 서비스명(<code>db</code>)은 가림.
+      템플릿 표시(<code>&lt;password&gt;</code> <code>${PW}</code>)는 언제나 회색.<br>
+      혼자 있는 호스트명(<code>prod-db-01.internal</code>)은 안 가림.
+      <span class="quiet">OCR이 <code>@</code>를 못 읽은 URL은 호스트·포트까지만 가려지고 뒤 경로는 남음</span></td>
+  </tr>
+  <tr>
+    <td>개인 키</td>
+    <td>PEM <code>BEGIN … PRIVATE KEY</code></td>
+    <td>BEGIN~END 블록 인식</td>
+    <td>본문만 가림 (머리줄·꼬리줄은 안 가림)</td>
+  </tr>
+  <tr>
+    <td>SSH 키 지문</td>
+    <td><code>SHA256:…</code></td>
+    <td>엔트로피 후보 (해시 접두어 예외에서 뺌)</td>
+    <td>해시처럼 생겼지만 가림 (미탐 최소화 원칙). <code>sha256:</code> docker digest 등은 아래 "해시"</td>
+  </tr>
+  <tr>
+    <td>무작위 토큰</td>
+    <td>16자 이상 고엔트로피 문자열</td>
+    <td>엔트로피 + 판별기</td>
+    <td>판별기가 통과시킨 것만 가림</td>
+  </tr>
+</table>
+
+<h2 class="break" style="--sq: var(--blue)">개인정보 <span class="b ext">확장 범위</span>
+  <small>MVP에서는 꺼 둠 · <code>PIXELCLEAN_SCOPE=all</code>이면 켜짐 · KPI는 따로 집계 · 이름·주소는 아직 미지원</small></h2>
+<table>
+  <colgroup><col class="c1"><col class="c2"><col class="c3"><col class="c4"></colgroup>
+  <tr><th>종류</th><th>가리는 것</th><th>방법</th><th>특이사항</th></tr>
+  <tr><td>주민번호</td><td><code>000000-0000000</code> 형식</td><td>자리수 + 생년월일 유효성</td><td>붙여 쓴 13자리는 '주민' 문맥이 있을 때만</td></tr>
+  <tr><td>카드번호</td><td>4-4-4-4 묶음</td><td>Luhn 검사 + 발급사 번호</td>
+    <td>공개 테스트 카드(<code>4111…</code> <code>4242…</code>)는 '테스트' 단서가 있을 때만 제외. <span class="red">탐지율 39.6%</span> <span class="quiet">(v3.8 측정)</span></td></tr>
+  <tr><td>전화번호</td><td>휴대폰 01x, 유선</td><td>자리수 + 실제 지역번호</td><td>유선은 구분자나 '전화' 문맥 필요</td></tr>
+  <tr><td>이메일</td><td>일반 이메일</td><td>정규식</td><td><code>zod@4.4.4</code> 같은 패키지@버전 제외</td></tr>
+  <tr><td>계좌번호</td><td>10~16자리 숫자 묶음</td><td>자리수 + 은행·계좌 문맥</td>
+    <td>문맥 없으면 안 가림. <span class="red">탐지율 25.1%</span> <span class="quiet">(v3.8 측정)</span></td></tr>
+  <tr><td>사업자번호</td><td><code>000-00-00000</code></td><td>자리수</td><td>사번·식별번호로 분류</td></tr>
+</table>
+
+<h2 style="--sq: var(--gray)">안 가리는 것 <small><span class="b gray">회색</span>으로 표시만 하고, 검수에서 켤 수 있다</small></h2>
+<div class="grid2">
+  <table>
+    <tr><td>예시값</td><td><code>XXXXXXXX</code> <code>****</code> <code>&lt;TOKEN&gt;</code> <code>${VAR}</code> <code>{{…}}</code> <code>%VAR%</code></td></tr>
+    <tr><td>예시 키</td><td>키 이름에 example·sample·dummy·fake·mock (<code>API_KEY_SAMPLE</code>)</td></tr>
+    <tr><td>약한 예시 <span class="b d">D2</span></td><td>단어형 비밀번호 + 로컬·예시 호스트 (<code>user:password@localhost</code>)</td></tr>
+    <tr><td>코드 식</td><td><code>token[:-1]</code> <code>n.lower()</code> <code>self.x</code></td></tr>
+  </table>
+  <table>
+    <tr><td>해시</td><td><code>sha256:</code> <code>sha512-</code> <code>h1:</code> 커밋 해시, UUID, k8s 파드명</td></tr>
+    <tr><td>공유 링크 <span class="b d">D4</span></td><td>Google Docs·Sheets·Slides·Forms, Drive 링크 — 근거 "공유 링크"로 회색 표시.
+      링크 속 토큰·서명 파라미터는 가림</td></tr>
+    <tr><td>더미 정보</td><td><code>@example.</code> <code>010-1234-5678</code></td></tr>
+    <tr><td>호스트명</td><td>혼자 있는 <code>prod-db-01.internal</code> — 표시도 안 함</td></tr>
+  </table>
+</div>
+
+<div class="panels">
+  <div class="panel"><b class="t">판정 순서 <span class="quiet" style="font-weight:400">위에서 먼저 걸리는 것이 이긴다</span></b>
+    <ol class="steps">
+      <li>템플릿 표시 · 키 이름이 예시 → <span class="b gray">회색</span></li>
+      <li>코드 식·식별자 → <span class="b gray">회색</span></li>
+      <li>단어형 비밀번호 + 로컬·예시 호스트 → <span class="b gray">회색</span> <span class="b d">D2</span></li>
+      <li>판별기가 예시값·해시로 판정 → 비밀번호 자리면 <span class="b mask">가림</span><span class="b review">확인 필요</span><span class="b d">D3</span>, 아니면 <span class="b gray">회색</span></li>
+      <li>나머지 후보 → <span class="b mask">가림</span></li>
+    </ol>
+  </div>
+  <div class="panel"><b class="t">박스 · 민감도</b>
+    박스는 좌우 1글자 폭, 위아래 줄 높이의 10%를 더 덮는다. 줄바꿈된 값은 모든 줄에 박스 — 한 줄이라도 새면 유출.
+    단색으로만 칠한다(블러·모자이크 금지).<br>
+    민감도(판별기 기준값): strict 0.20 · <b>balanced 0.40 (기본)</b> · relaxed 0.60
+  </div>
+  <div class="panel"><b class="t">코드 위치 <span class="quiet" style="font-weight:400">pixelclean/detect/</span></b>
+    시크릿 <code>rules/structural.py</code> · <code>rules/__init__.py</code><br>
+    개인정보 <code>rules/korean.py</code> · 판별 <code>filter/__init__.py</code><br>
+    범위·공유 링크 <code>pipeline.py</code> · 정책 테스트 <code>tests/test_policy.py</code>
+  </div>
+</div>
+
+<div class="foot">정책의 원문은 마스킹 룰북 v3.8.1(<code>docs/RULEBOOK_v3.8.1.pdf</code>)과 결정문(<code>docs/DECISIONS_2026-11-04.md</code>)이다. 코드 v3.8.2·v3.8.3은 이 룰북 그대로이고
+  버그만 고쳤다. v3.9·v3.10의 탐지 확장(약한 값 자리 확대, OCR 공백 관용 등)은 여기에 넣지 않았다 — <code>docs/MODEL_CARD.md</code> §3-6·3-7.</div>
+
+</body>
+</html>
