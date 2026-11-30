@@ -14,9 +14,12 @@ RULES_VERSION = "rules-v3.12"
 
 # OCR은 "-----"를 "-"나 "—"로 줄여 읽는다. 대시 개수에 관대하게 잡는다.
 _DASH = r"[-–—_~]+"
-_PEM_BEGIN = re.compile(rf"{_DASH}\s*BEG[I1l]N[ A-Z0-9]*PR[I1l]VATE\s*KEY(?:\s*BLOCK)?\s*{_DASH}")
+# OCR이 머리줄 뒤쪽 대시를 못 읽으면(`-----BEGIN PRIVATE KEY`) 블록이 열리지 않아 본문이 줄마다 엔트로피 후보로만 가려지고
+# 짧은 꼬리가 샜다 → `KEY`가 줄 끝이면 뒤 대시 없이도 머리줄이다. 앞 대시는 둘 이상(마크다운 목록 `- BEGIN PRIVATE KEY`는 아니다) (v3.10)
+_PEM_BEGIN = re.compile(rf"{_DASH}\s*BEG[I1l]N[ A-Z0-9]*PR[I1l]VATE\s*KEY(?:\s*BLOCK)?\s*{_DASH}"
+                        rf"|[-–—_~]{{2,}}\s*BEG[I1l]N[ A-Z0-9]*PR[I1l]VATE\s*KEY(?:\s*BLOCK)?[ \t]*(?=\n|\Z)")
 _PEM_END = re.compile(rf"{_DASH}\s*END[ A-Z0-9]*PR[I1l]VATE\s*KEY(?:\s*BLOCK)?\s*{_DASH}")
-_PEM = re.compile(rf"{_PEM_BEGIN.pattern}.*?(?:{_PEM_END.pattern}|\Z)", re.S)
+_PEM = re.compile(rf"(?:{_PEM_BEGIN.pattern}).*?(?:{_PEM_END.pattern}|\Z)", re.S)
 # 스킴·구분자에 OCR 혼동을 허용한다: o↔0, l↔1↔I, s↔5, ://가 ;// 또는 :/ 로 읽히는 경우. 홀드아웃 미탐 13~15건이 전부
 # "노이즈 3%가 scheme://를 깨서 정규식 실패"였다(ablation의 connection_string/other). 사용자명·비밀번호·호스트 구조는 그대로 요구한다.
 # 2026-10-27 이미지 변형(축소·재압축) 강건성 분석에서 추가: `\b` 대신 ASCII 경계(한글 바로 뒤 `쪽은amqp:/`에서 \b가 실패),
@@ -180,24 +183,41 @@ def find_pem_across_blocks(texts: list[str]) -> list[Span]:
     """OCR이 PEM 헤더·본문·푸터를 서로 다른 블록으로 쪼갠 경우: BEGIN이 열린 뒤 END까지의 블록을 통째로 잡는다."""
     spans: list[Span] = []
     opened_at: int | None = None
+    idle = 0   # BEGIN 뒤로 본문 줄이 하나도 없던 블록 수
+    numbered = False
     for i, text in enumerate(texts):
         if opened_at is None:
             m = _PEM_BEGIN.search(text)
             if m and not _PEM_END.search(text, m.end()):
-                opened_at = i
+                opened_at, idle = i, 0
+                # 머리줄 앞에 줄 번호가 있으면(`4 -----BEGIN …`) IDE 화면이다 — 본문 줄 앞의 번호는 가리지 않는다
+                numbered = re.search(r"(?:^|\n)[ \t]*\d{1,4}[ \t]+$", text[:m.start()]) is not None
             continue  # BEGIN이 있는 블록 자체는 find_structural이 \Z까지 잡는다
         end = _PEM_END.search(text)
         stop = end.start() if end else len(text)
         # 본문처럼 생긴 줄만 가린다. 읽기 순서로 BEGIN과 END 사이에 끼어든 사이드바(파일 이름)·줄 번호 칸을 통째로
         # 가리던 문제(실화면 dev ide_033: `server.key`·`.gitignore`·`Dockerfile`·`1`이 개인 키로 가려짐)
         pos = 0
-        for line in text[:stop].split("\n"):
-            if _pem_body_line(line):
-                a = pos + len(line) - len(line.lstrip())
+        rows = text[:stop].split("\n")
+        body = [_pem_body_line(line) for line in rows]
+        for k, line in enumerate(rows):
+            # 줄바꿈으로 남은 짧은 꼬리(`==`, `x+tgjQwJ`): 패딩(`=`)으로 끝나거나 본문 줄 사이에 끼어 있을 때만 — 16자 미만이라
+            # 본문 줄 조건을 못 넘어 그 줄만 보였다 (v3.9, 개발용 화면의 좁은 말풍선 PEM)
+            t = line.strip()
+            # 숫자뿐인 조각은 줄 번호다(END 줄 앞에 혼자 읽힌 `27`) (v3.10)
+            tail = (not body[k] and 2 <= len(t) < 16 and re.fullmatch(r"[A-Za-z0-9+/]*={0,2}", t) is not None
+                    and not re.fullmatch(r"\d{1,4}", t)
+                    and (t.endswith("=") or (k > 0 and body[k - 1] and (k + 1 == len(rows) or body[k + 1]))))
+            if body[k] or tail:
+                lead = re.match(r"[ \t]*\d{1,4}[ \t]+(?=\S)", line) if numbered and body[k] else None
+                a = pos + (lead.end() if lead else len(line) - len(line.lstrip()))
                 spans.append(Span(block=i, start=a, end=pos + len(line.rstrip()), type="private_key", confidence=0.9,
                                   source="rule", rule_id="pem-block"))
             pos += len(line) + 1
-        if end or i - opened_at >= 8:  # 푸터를 못 찾아도 무한정 번지지 않게
+        # 푸터를 못 찾아도 무한정 번지지 않게: 본문 없는 블록(사이드바·줄 번호 칸)이 8개 이어지면 닫는다. 본문·꼬리 블록은 세지 않는다 —
+        # IDE에서 본문 줄과 줄바꿈 꼬리가 줄마다 다른 블록이면 여섯째 본문 줄에서 닫혀 그 뒤 꼬리가 샜다 (v3.10)
+        idle = 0 if any(body) else idle + 1
+        if end or idle >= 8 or i - opened_at >= 48:
             opened_at = None
     return spans
 

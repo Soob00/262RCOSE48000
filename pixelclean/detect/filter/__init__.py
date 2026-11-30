@@ -229,8 +229,9 @@ def stage2(text: str, spans: list[Span], preset: str = "balanced", model_path: P
             # 셸 변수 PWD(작업 폴더)의 경로 값 — 판별기가 통과시켜도 비밀번호가 아니다. 다른 키(`DB_PASSWORD=/x9Kq`)는 건드리지 않는다 (v3.8.2)
             out.append(sp.model_copy(update={"type": "hash_or_id", "confidence": 0.9}))
             continue
-        if _codeish(cand.strip("\"'`")):
+        if _codeish(cand.strip("\"'`")) and not re.match(r"[\"'`]?eyJ[A-Za-z0-9_\-]{17,}\.", cand):
             # `token[:-1]`, `n.lower()`, `OAuthFlowClientCredentials` — 코드 식·식별자 (시크릿 없는 코드 5만 조각 오탐, 2026-10-27)
+            # 단, 줄바꿈에 잘린 JWT 머리(`eyJhbGci…VCJ9.eyJzd`)는 `이름9.속성` 꼴이라 코드 식으로 보였다 — `eyJ`로 시작하면 아니다 (v3.11)
             out.append(sp.model_copy(update={"type": "hash_or_id", "confidence": 0.9}))
             continue
         g, p, i = classify(text, sp.start, sp.end, model_path, sp.rule_id)
