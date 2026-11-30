@@ -14,7 +14,7 @@ python scripts/harness.py status               # 지금 상태
 
 | 규칙 | 무엇을 막나 | 어디서 걸리나 | 푸는 법 |
 | --- | --- | --- | --- |
-| **동결** | 동결 태그(`freeze/rules-v3.8.2`)의 규칙 버전을 그대로 둔 채 탐지 코드(`pixelclean/detect`·`blocks`·`ocr`·`models`)를 바꾸는 커밋 | git pre-commit, CI(`check-freeze`), 봉인 세트 평가 직전 | `RULES_VERSION`을 올린다(새 판). 같은 판을 꼭 고쳐야 하면 `PIXELCLEAN_UNFREEZE=1` |
+| **동결** | 동결 태그(`harness.json`의 `freeze_tag`, 지금 `freeze/rules-v3.8.3`)의 규칙 버전을 그대로 둔 채 탐지 코드(`pixelclean/detect`·`blocks`·`ocr`·`models`)를 바꾸는 커밋 | git pre-commit, CI(`check-freeze`), 봉인 세트 평가 직전 | `RULES_VERSION`을 올린다(새 판). 같은 판을 꼭 고쳐야 하면 `PIXELCLEAN_UNFREEZE=1` |
 | **봉인** | 레드팀 세트(`redteam/`, `data/redteam_*.zip`과 그 사본)의 그림·값을 평가 도구 밖에서 읽는 것 | Claude Code 훅: 셸 명령은 사용자에게 묻고, Read·Grep·Glob은 거부. `permissions.deny`도 같이 건다 | 평가가 끝나 세트를 개발용으로 돌릴 때 `harness.json`의 `sealed_patterns`와 `.claude/settings.json`의 deny에서 뺀다 |
 | **1회 측정** | 같은 라벨(해시)을 같은 구성으로 두 번 재는 것 | `harness.py redteam`의 장부 `out/rt_eval/ledger.jsonl` | 비교 실험은 `--variant <이름>`으로 따로 한 번씩. 다시 재야 하면 `--posthoc "사유"` — 사후 수치로 기록된다 |
 
@@ -56,7 +56,7 @@ python scripts/harness.py redteam --set R1 --dir redteam/R1/real --variant ocr-e
 ## CI (`.github/workflows/ci.yml`)
 
 push·PR마다: 동결 검사 → `pytest -q`(OCR·GPU 없이) → 프론트 `tsc --noEmit`·`npm test`.
-동결 태그가 원격에 없으면 동결 검사는 건너뛴다 — 태그도 같이 올려야 한다(`git push origin freeze/rules-v3.8.2`).
+동결 태그가 원격에 없으면 동결 검사는 건너뛴다 — 태그도 같이 올려야 한다(`git push origin freeze/rules-v3.8.3`).
 
 ## 새 판을 동결할 때
 
