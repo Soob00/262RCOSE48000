@@ -132,14 +132,6 @@ def match_keyword(word: str) -> str | None:
                 return KEYWORDS[tail]
         if parts[-1] == "sk":   # PAYMENT_SK·STRIPE_SK — 비밀 키 약어. 단독 'SK'는 회사명 등이라 복합어 끝일 때만 (2026-10-28)
             return "api_key"
-    # 대문자 환경변수 키의 끝 조각에서 OCR이 글자를 틀렸다(`DB_PASSHoRD`, `MYSQL_R00T_PASSNORD`): camelCase로 자르면 조각이
-    # 깨지므로(passho·rd) 구분자로만 나눈 끝 조각을 퍼지로 본다. 대문자 키에서만 — 소문자 식별자(`user_passed`)는 건드리지 않는다 (v3.11)
-    letters = [c for c in word if c.isalpha()]
-    last = re.split(r"[_\-\s.]+", word.lower())[-1].translate(_CONFUSION)
-    if len(letters) >= 6 and sum(c.isupper() for c in letters) >= 0.7 * len(letters) and len(last) >= 6 and last != n:
-        for k, t in KEYWORDS.items():
-            if len(k) >= 6 and edit_distance(last, k.translate(_CONFUSION), 1) <= 1:
-                return t
     if len(n) < _FUZZY_MIN_LEN:
         return None
     folded = n.translate(_CONFUSION)
@@ -188,16 +180,9 @@ def _codeish(v: str) -> bool:
     return bool(re.fullmatch(r"[a-z]+(?:_[a-z]+)+|[a-z]+(?:[A-Z][a-z]+)+|[A-Z][a-z]+(?:[A-Z][a-z]+)+", v))
 
 
-# 호스트명 모양: 소문자·숫자·하이픈 라벨이 점으로 이어지고 글자뿐인 끝 라벨로 끝난다(`prod-db-01.internal`, `api.acme.io`).
-# 숫자와 기호가 있어 "뚜렷한 비밀번호 모양"을 통과했다 — 대화 줄(`배포 대상: prod-db-01.internal`)에서 호스트명이 가려졌다.
-# 룰북 5절: 혼자 있는 호스트명은 가리지 않는다 (v3.11, 잡음 벤치마크에서 24/24)
-_HOSTNAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*(?:\.[a-z0-9]+(?:-[a-z0-9]+)*)*\.[a-z]{2,}")
-
-
 def _strong_pw(v: str) -> bool:
     """뚜렷한 비밀번호 모양: 숫자 + (기호 또는 대소문자 혼합), 코드 식별자 아님. 키워드가 같은 블록에 없을 때 쓰는 엄격한 조건."""
-    if not _pw_shape(v) or _codeish(v) or v[-1] in ".,:" or re.fullmatch(r"[0-9a-fA-F]+(?:-[0-9a-fA-F]+)*-?", v) \
-            or _HOSTNAME.fullmatch(v.lstrip(":=")):   # OCR이 라벨 뒤 공백을 지우면 `대상:prod-db-01.internal`
+    if not _pw_shape(v) or _codeish(v) or v[-1] in ".,:" or re.fullmatch(r"[0-9a-fA-F]+(?:-[0-9a-fA-F]+)*-?", v):
         return False   # `psycopg2.`, 커밋·UUID 조각 `1f5e6684-1` (실화면 dev 오탐)
     has_d = any(c.isdigit() for c in v)
     has_s = bool(re.search(r"[^A-Za-z0-9]", v))
@@ -235,24 +220,6 @@ def _secretish(v: str) -> bool:
 
 
 _PW_KEYWORDS = frozenset(k for k, t in KEYWORDS.items() if t == "password")
-# 값이 해시처럼 생겨도 가릴 만큼 분명한 시크릿 키 이름(룰북 v3.8.1 2절 단서 `client_secret = 9f8e…`). 흔한 `key`(`cache_key`,
-# `primary_key`)·서명·CSRF·헤더 이름은 뺀다 — 그 뒤의 hex·base64는 대개 해시·식별자다
-_SECRET_KEY_NAMES = frozenset(k for k, t in KEYWORDS.items() if t in ("api_key", "token")) - {
-    "key", "auth", "authorization", "bearer", "jwt", "sig", "signature", "csrf", "csrftoken", "csrfmiddlewaretoken", "pat",
-    "dockerconfigjson", "idtoken"}
-_NOT_SECRET_NAME = re.compile(r"(?i)page|next|cursor|continu|sync|csrf|xsrf|state|nonce|hash|digest|checksum|public")
-
-
-def secret_key_name(word: str) -> bool:
-    """`client_secret`, `X-Api-Key`, `JWT_SECRET`, `accessToken` — 끝 조각(또는 끝 두 조각)이 시크릿 이름이다. OCR 혼동 문자는 접어서 본다.
-    `cache_key`, `next_page_token`, `api_key_hash`는 아니다."""
-    if _NOT_SECRET_NAME.search(word):
-        return False
-    forms = {_norm(word).translate(_CONFUSION)}
-    for parts in (_parts(word), [p for p in re.split(r"[_\-\s.]+", word.lower()) if p]):
-        parts = [p.translate(_CONFUSION) for p in parts]
-        forms |= {parts[-1], "".join(parts[-2:])} if parts else set()
-    return bool(forms & _SECRET_KEY_NAMES)
 
 
 def _weak_pw_key(word: str) -> bool:
@@ -272,28 +239,6 @@ def _weak_pw_key(word: str) -> bool:
 # 이름마다 구분자로 끝나게 쓴다(`(?:이름+구분자)*이름*`): 구분자를 선택으로 둔 `(?:이름+구분자?)*`는 받는 글자는 같지만
 # 나누는 방법이 지수로 늘어 `/`로 시작하는 긴 base64 값(`DB_PASSWORD=/AbC…+x`)에서 끝나지 않았다 — v3.8.2의 탐지가 멈추던 버그
 _PATH_VALUE = re.compile(r"(?:[A-Za-z]:[\\/]|~?/|\.{1,2}[\\/])(?:[\w.\-~]+[\\/])*[\w.\-~]*")
-
-# 사전 단어뿐인 비밀번호 — 숫자·기호가 없어도 비밀번호 전용 자리에서는 값으로 본다 (룰북 D2의 약한 단어 + 흔한 기본값)
-_COMMON_WEAK = frozenset({"admin", "root", "letmein", "changeit", "changeme", "welcome", "qwerty", "master", "guest", "toor",
-                          "administrator", "passw0rd", "iloveyou", "monkey", "dragon", "sunshine", "superman", "abc123"})
-_WEAK_NON = frozenset({"null", "none", "true", "false", "unknown", "default", "encrypted", "hashed", "disabled", "enabled",
-                       "password", "passwd", "secret", "token", "user", "username", "prompt", "stdin", "file", "auto"})
-
-
-def _weak_slot_value(v: str) -> bool:
-    """비밀번호 전용 자리(표의 비밀번호 열, 라벨 옆 칸, 로그인 명령의 -p, `계정 / 값`, 질문에 대한 답)에 온 값으로 받을 만한가.
-    숫자뿐(`3817`)·사전 단어(`letmein`)·짧은 값도 받는다 — 값 모양이 아니라 자리가 증거다(룰북 D2의 연장, v3.9).
-    값이 아닌 표시(null·hidden·${VAR}), 날짜·시각·버전·연도, 파일 이름·경로·코드 식은 뺀다."""
-    if not 4 <= len(v) <= 64 or re.search(r"\s", v) or _HANGUL.search(v):
-        return False
-    if (_PLACEHOLDER.match(v) and v.lower() != "changeme") or v.lower().strip("()[]<>") in _SCHEME_WORDS | _NON_VALUES | _WEAK_NON:
-        return False
-    if _FILENAME.fullmatch(v) or _PATH_VALUE.fullmatch(v) or "://" in v or v.startswith("--") or _codeish(v):
-        return False
-    if re.fullmatch(r"\d{1,4}([-/.:])\d{1,2}(?:\1\d{1,4})*\.?|\d+(?:\.\d+)+|(?:19|20)\d{2}|\d+(?:px|ms|mb|gb|kb|%)?", v, re.I) \
-            and not re.fullmatch(r"\d{4,}", v):
-        return False   # 날짜·시각·버전·IP·단위 붙은 수
-    return not re.fullmatch(r"(?:19|20)\d{2}", v)   # 연도
 
 
 def literal_password_slot(text: str, s: int, e: int) -> bool:
@@ -329,27 +274,8 @@ def literal_password_slot(text: str, s: int, e: int) -> bool:
     return not m.group(3) and not m.group(5) and re.fullmatch(r"(?:.*;)?\s*(?:export\s+)?", before) is not None
 
 
-_ENV_KEY_LINE = re.compile(r"[ \t]*(?:\d{1,4}[ \t]+)?(?:export[ \t]+)?[A-Z][A-Z0-9_]*=")
-
-
-def _value_piece(p: str) -> bool:
-    """OCR 공백으로 갈린 값의 조각처럼 생겼나: 값에 쓰는 글자뿐이고 숫자가 있거나 대소문자가 섞였다. 다른 할당(`PORT=8080`)은 아니다."""
-    return (re.fullmatch(r"[A-Za-z0-9_\-+/=.!@#$%^&*]{2,24}", p) is not None and "=" not in p.rstrip("=")
-            and (any(c.isdigit() for c in p) or (any(c.islower() for c in p) and any(c.isupper() for c in p))))
-
-
-def _placeholder_value(v: str) -> bool:
-    """값 자리의 자리 표시(`<…>`, `${…}`, `***`, `----`, `_name`, `--option`)인가. 대시·밑줄 하나로 시작하는 무작위 값
-    (`-kTqW7NLpXbRc…` — base64url 비밀번호)은 자리 표시가 아니다: 숫자와 대소문자가 다 있고 8자 넘게 이어질 때만 (v3.10)."""
-    m = _PLACEHOLDER.match(v)
-    if m and m.group() in ("-", "_") and re.fullmatch(r"[-_][A-Za-z0-9+/=_\-]{8,}", v.replace(" ", "")) \
-            and re.search(r"\d", v) and re.search(r"[a-z]", v) and re.search(r"[A-Z]", v):
-        return False
-    return m is not None
-
-
 def _value_at(text: str, pos: int, url_context: bool = False, allow_space: bool = False,
-              weak_pw: bool = False, url_hash: bool = True) -> tuple[int, int] | None:
+              weak_pw: bool = False) -> tuple[int, int] | None:
     if pos < len(text) and text[pos] in _QUOTES:     # -p'값', password '값'
         pos += 1
     m = _VALUE.match(text, pos)
@@ -357,8 +283,7 @@ def _value_at(text: str, pos: int, url_context: bool = False, allow_space: bool 
         return None
     s, e = m.start(), m.end()
     if url_context:  # ?token=X&state=y → & 와 # 에서 끊는다
-        # url_hash=False: 비밀번호 파라미터는 `#`에서 끊지 않는다 — 사람이 적은 `?password=Maple#2997*`의 `#`는 값의 글자다 (v3.11)
-        cut = re.compile(r"[&#]" if url_hash else "&").search(text, s, e)
+        cut = re.compile(r"[&#]").search(text, s, e)
         if cut:
             e = cut.start()
     nk = re.compile(r";(?=\s?[A-Za-z][A-Za-z ]{1,24}=)").search(text, s, e)   # ADO.NET `Password=값;Encrypt=True`
@@ -393,27 +318,17 @@ def _value_at(text: str, pos: int, url_context: bool = False, allow_space: bool 
                     and _pw_shape(joined) and re.search(r"\d", joined) and len(v) >= 2:
                 e = m2.end()
                 v = text[s:e]
-    if allow_space and text[e:e + 1] == " " and _ENV_KEY_LINE.fullmatch(text[text.rfind("\n", 0, s) + 1:s]):
-        # v3.10: 대문자 환경변수 줄 `DB_PASSWORD=-kTqW7NLp XbRc mh42vzsdfYe` — OCR이 값 안에 공백을 둘 넣어 세 조각이 됐다(큰 글씨
-        # 터미널). 위 조건은 앞 조각이 비밀번호 모양이 아닐 때 조각 하나만 잇는다. 줄 끝까지 값 조각(숫자가 있거나 대소문자가 섞임)
-        # 뿐일 때만 줄 끝까지 — 뒤가 명령(`PGPASSWORD=값 psql -h …`)·다른 할당(`DB_PORT=5432`)이면 잇지 않는다
-        line_end = text.find("\n", e)
-        rest = text[e + 1:len(text) if line_end == -1 else line_end].rstrip()
-        parts = rest.split(" ")
-        if 1 <= len(parts) <= 3 and all(_value_piece(p) for p in parts) and _pw_shape((v + rest).replace(" ", "")):
-            e = e + 1 + len(rest)
-            v = text[s:e]
     if weak_pw:
         # 룰북 v3.8.1 D2: 호스트가 없는 비밀번호 할당(`DB_PASSWORD=admin`, `password=1234`)은 약한 값도 가린다 — 길이 4부터,
         # 사전 단어·한 종류 문자도 후보. 값이 아닌 자리 표시(`password: true`, `password: string`)만 뺀다
         # `changeme`는 룰북 D2가 직접 든 약한 단어 — 템플릿 표시 목록(_PLACEHOLDER)에 있어도 호스트가 없으면 가린다
-        if len(v) < 4 or _HANGUL.search(v) or (_placeholder_value(v) and v.lower() != "changeme") \
+        if len(v) < 4 or _HANGUL.search(v) or (_PLACEHOLDER.match(v) and v.lower() != "changeme") \
                 or v.lower() in _SCHEME_WORDS | _NON_VALUES:
             return None
         if literal_password_slot(text, s, e):
             return s, e
         # 코드의 변수·식이면 아래 기존 문턱으로 본다
-    if len(v) < MIN_VALUE_LEN or _HANGUL.search(v) or _placeholder_value(v) or v.lower() in _SCHEME_WORDS:
+    if len(v) < MIN_VALUE_LEN or _HANGUL.search(v) or _PLACEHOLDER.match(v) or v.lower() in _SCHEME_WORDS:
         return None
     if " " not in v:
         if _classes(v) < 2 and len(v) < 16:
@@ -423,12 +338,6 @@ def _value_at(text: str, pos: int, url_context: bool = False, allow_space: bool 
     return s, e
 
 
-# 둘째 꼴: OCR이 `=`를 빠뜨렸다(`mailer password: str "값"`) — 문자열 타입 이름 바로 뒤가 따옴표일 때만 (v3.11)
-_TYPED_ASSIGN = re.compile(r"[ \t]*:[ \t]*[A-Za-z_][\w.]*(?:\[[\w.\[\], |]{0,24}\])?(?:[ \t]*\|[ \t]*None)?[ \t]*=[ \t]*(?=[\"'])"
-                           r"|[ \t]*:[ \t]*(?:str|string|String|bytes|SecretStr)[ \t]+(?=[\"'])")
-_PREFIXED_QUOTE = re.compile(r"\\?[\"'`”’]?[ \t]*(?::=|=>|[:=])[ \t]*[A-Za-z]{1,2}(?=([\"'])[^\s\"']{6,}\1)")
-
-
 def _after_keyword(text: str, kw_start: int, kw_end: int, strong_kw: bool) -> list[tuple[int, str]]:
     """키워드 바로 뒤에 올 수 있는 자리들: (값 시작 위치, slot)."""
     out = []
@@ -436,20 +345,9 @@ def _after_keyword(text: str, kw_start: int, kw_end: int, strong_kw: bool) -> li
     m = re.match(r"\s*:?\s*(?:bearer|basic|token|digest)\s+", rest, re.I)   # Authorization: Bearer X — 할당보다 먼저
     if m:
         out.append((kw_end + m.end(), "header"))
-    # v3.10: 타입 주석이 붙은 할당 `mailer_password: str = "값"`(dataclass·pydantic 필드, TS `password: string = "값"`). 아래 할당
-    # 자리는 첫 쌍점 바로 뒤의 `str`을 값으로 보고 버렸다(레드팀 실사용 6건, 구조 후보 0). `=` 뒤가 따옴표 값일 때만 —
-    # `= None`·`= Field(...)`·`= os.environ[...]`은 값이 아니다. 타입 이름이 후보가 되지 않게 할당 자리보다 먼저 본다
-    m = _TYPED_ASSIGN.match(text, kw_end)
-    if m:
-        out.append((m.end(), "assign"))
     m = re.match(r"\\?[\"'`”’]?\s*(?::=|=>|->|[:=])\s*(?:\\(?=[\"']))?(?:[•·](?=\s))?\s*", rest)   # 할당·헤더 ("apiKey": "값", 이스케이프 JSON \"password\": \"값\")
     if m and m.end() > 0 and re.search(r"[:=>]", m.group()):
         out.append((kw_end + m.end(), "assign"))
-    # v3.10: 할당 구분자와 여는 따옴표 사이의 한두 글자 — OCR이 끼워 읽은 잡글자(`"X-Api-Key":R"…"`)이거나 파이썬 문자열
-    # 접두어(`b"…"`, `rb'…'`). 위 할당 자리는 그 한두 글자를 값으로 보고 버린다. 같은 줄에서 닫히는 공백 없는 따옴표 값일 때만
-    m = _PREFIXED_QUOTE.match(text, kw_end)
-    if m:
-        out.append((m.end(), "assign"))
     if rest.startswith(">") and re.search(r"<[\w .\-]{0,30}$", text[max(0, kw_start - 31):kw_start]) and \
             (kw_start > 0 and text[kw_start - 1] == "<" or re.search(r"<[\w .\-]*[ _]$", text[max(0, kw_start - 31):kw_start])):
         out.append((kw_end + 1, "assign"))   # <DB_PASSWORD>값</DB_PASSWORD>, OCR이 태그 이름을 띄운 `<MASTER_ PASSwoRD>값`
@@ -480,23 +378,6 @@ _LOGIN_CMD = re.compile(r"\b(?:login|mysql|mysqldump|mariadb|psql|mongo(?:sh)?|s
                         r"htpasswd|ldapsearch|sqlcmd|influx|clickhouse-client)\b", re.I)
 
 
-def _weak_token(text: str, pos: int, need_mark: bool) -> tuple[int, int] | None:
-    """pos에서 시작하는 토큰(따옴표는 벗긴다)이 약한 비밀번호 값이면 그 구간. need_mark: 자리가 덜 분명할 때 —
-    숫자·기호가 있거나 흔한 약한 단어여야 한다(`-p mydb`, `--password prompt`는 아니다)."""
-    m = re.match(r"([\"'`]?)([^\s\"'`]+)", text[pos:])
-    if not m:
-        return None
-    val = m.group(2).rstrip(",;")
-    if not _weak_slot_value(val) or (need_mark and not (re.search(r"\d|[!@#$%^&*]", val) or val.lower() in _COMMON_WEAK)):
-        return None
-    a = pos + m.start(2)
-    return a, a + len(val)
-
-
-_GLUED_KEY = re.compile(r"(?m)^[ \t]*[a-z][a-z0-9]*(?:_[a-z0-9]+)*_(password|passwd|secret|token)([A-Z0-9][^\s\"'`]{7,63})[ \t]*$")
-_DASH_ASSIGN = re.compile(r"(?m)^[ \t]*(?:\d{1,4}[ \t]+)?([A-Z][A-Z0-9]*(?:[_ ][A-Z0-9]+)*)-([A-Za-z0-9+/=]{16}[^\s\"'`]{0,112})[ \t]*$")
-
-
 def find_structural_candidates(text: str, block: int = 0) -> list[Span]:
     hits: list[Hit] = []
 
@@ -510,7 +391,7 @@ def find_structural_candidates(text: str, block: int = 0) -> list[Span]:
         in_url = m.start() > 0 and text[m.start() - 1] in "?&"   # ?token=X&y → 값은 & 앞까지
         strong = _is_strong_kw(m.group())
         for pos, slot in _after_keyword(text, m.start(), m.end(), strong):
-            v = _value_at(text, pos, url_context=in_url, allow_space=typ == "password", url_hash=typ != "password",
+            v = _value_at(text, pos, url_context=in_url, allow_space=typ == "password",
                           weak_pw=typ == "password" and (slot == "assign" or in_url) and _weak_pw_key(m.group()))
             if not v:
                 continue
@@ -526,24 +407,6 @@ def find_structural_candidates(text: str, block: int = 0) -> list[Span]:
                 continue   # Lisp 키워드·심볼 `:print-x`
             hits.append(Hit(v[0], v[1], typ, "url" if in_url else slot))
             break
-
-    # 1-b) v3.10: OCR이 키와 값 사이 구분자를 잃은 줄 — 위 1)은 키+값을 한 단어로 읽어 키워드를 못 찾고, 엔트로피가 낸 `키+값`
-    # 덩어리는 판별기가 해시로 내린다(레드팀 실사용 4건)
-    for m in _GLUED_KEY.finditer(text):
-        # 키-값 표의 키 칸과 값 칸이 붙어 읽힘: `mailer_passwordPineDusk672_`. 줄 전체가 `소문자 snake_case 키(키워드로 끝남)` +
-        # `대문자·숫자로 시작하는 뚜렷한 비밀번호 모양`일 때만 — camelCase 식별자(`reset_passwordV2Handler`)는 숫자 둘 이상 조건에서 빠진다
-        val = m.group(2).rstrip(",;")
-        if len(val) >= 8 and _strong_pw(val) and sum(c.isdigit() for c in val) >= 2:
-            hits.append(Hit(m.start(2), m.start(2) + len(val), KEYWORDS[m.group(1)], "glued"))
-    for m in _DASH_ASSIGN.finditer(text):
-        # 할당의 `=`를 `-`로 읽음: `CLIENT SECRET-9b04e7…`, `DB_PASSWORD-YfwzyzMT…`. 줄 맨 앞의 대문자 환경변수 꼴 키(분명한
-        # 키워드로 끝남, `_`가 공백으로 읽힌 것도) + `-` + 줄 끝까지 이어지는 16자 이상 값(문자 종류 둘 이상, 단어 조합 아님).
-        # 대문자 제목(`SECRET-MANAGEMENTOVERVIEW2024`)처럼 한 가지 대소문자 단어에 숫자만 붙은 것은 아니다
-        key, val = m.group(1).replace(" ", "_"), m.group(2)
-        typ = match_keyword(key)
-        if typ and _is_strong_kw(key) and _classes(val) >= 2 and not _codeish(val) and not _camel_words(val) \
-                and not _PLACEHOLDER.match(val) and not re.fullmatch(r"(?:[A-Z]+|[a-z]+|[A-Z][a-z]+)\d{0,4}", val):
-            hits.append(Hit(m.start(2), m.end(2), typ, "assign"))
 
     # 2) 한국어 키워드: "비번 X", "비밀번호는 X", "임시 비밀번호: X", "비 밀 번 호:X", "비번도 바뀌었나요? 예전 거 X"
     ko_text, back = _squeeze_spaced_keyword(text)
@@ -565,17 +428,8 @@ def find_structural_candidates(text: str, block: int = 0) -> list[Span]:
             pos += pm.end() if pm else 0
             pos += len(ko_text[pos:]) - len(ko_text[pos:].lstrip(" \t:="))
             v = _value_at(ko_text, pos, allow_space=typ == "password")
-            wm = re.match(r"[^\s\"'`“”‘’가-힣ㄱ-ㅎㅏ-ㅣ]{4,64}", ko_text[pos:]) if not v and typ == "password" and k != "암호" else None
-            wv = wm.group().rstrip(".,;") if wm else ""
-            if wv and wv[-1] in ")]}" and wv.count("([{"[")]}".index(wv[-1])]) == 0:
-                wv = wv[:-1]   # `(비번 3118)` — 짝 없는 닫는 괄호
             if v:
                 hits.append(Hit(back(v[0]), back(v[1]), typ, "korean"))
-            elif wv and _weak_slot_value(wv) and (re.search(r"\d|[!@#$%^&*]", wv) or wv.lower() in _COMMON_WEAK) \
-                    and not _KO_UNIT.match(ko_text[pos + len(wv):pos + len(wv) + 5]):
-                # v3.9: `비번 1234`, `비밀번호는 089613 입니다`, `PW 대신 비번 changeit` — 숫자뿐·사전 단어도 키워드 바로 뒤면 값이다.
-                # 단위가 붙은 수(`비밀번호 2024년`, `비밀번호 90일`)와 숫자·기호 없는 영어 단어(`비밀번호 reset 방법`)는 아니다
-                hits.append(Hit(back(pos), back(pos + len(wv)), typ, "korean"))
             elif typ == "password":
                 # 문장 안 키워드: 뒤 40자(줄 넘김 포함) 안의 뚜렷한 비밀번호 모양 토큰
                 window_end = min(len(ko_text), pos + 40)
@@ -617,22 +471,10 @@ def find_structural_candidates(text: str, block: int = 0) -> list[Span]:
                 if v and _pw_shape(text[v[0]:v[1]].replace(" ", "")):   # OCR 공백 `-p Dragon _657!!`
                     hits.append(Hit(v[0], v[1], "password", "flag"))
         if re.search(r"\bredis-cli\b", line):
-            for m in re.finditer(r"(?<!\S)(?:-a|--pass)\s+(?=\S)", line):
-                v = _value_at(text, off + m.end()) or _weak_token(text, off + m.end(), need_mark=False)
+            for m in re.finditer(r"(?<!\S)-a\s+(?=\S)", line):
+                v = _value_at(text, off + m.end())
                 if v:
                     hits.append(Hit(v[0], v[1], "password", "flag"))
-        # v3.9: 약한 값(`-padmin`, `-p 1234`, `--password=letmein`) — 값 모양 문턱(6자·두 종류 문자)에 걸려 빠지던 것.
-        # mysql 계열은 -p가 비밀번호(-P가 포트), sshpass -p는 항상 비밀번호. psql·ssh의 -p는 포트라 건드리지 않는다
-        if re.search(r"\b(?:mysql|mysqldump|mysqladmin|mariadb|sshpass)\b", line):
-            for m in re.finditer(r"(?<!\S)-p( ?)(?=[^\s\-])", line):
-                sshpass = bool(re.search(r"\bsshpass\b", line[:m.start()]))
-                v = _weak_token(text, off + m.end(), need_mark=bool(m.group(1)) and not sshpass)   # `-p mydb`는 DB 이름일 수 있다
-                if v:
-                    hits.append(Hit(v[0], v[1], "password", "flag"))
-        for m in re.finditer(r"(?<!\S)--(?:password|passwd|requirepass|masterauth)(=| +)(?=[^\s\-])", line):
-            v = _weak_token(text, off + m.end(), need_mark=m.group(1) != "=")
-            if v:
-                hits.append(Hit(v[0], v[1], "password", "flag"))
         for m in re.finditer(r"(?<!\S)(?:-[a-zA-Z]*u|--user)\s+[\w.\-@]{1,40}:(?=\S)", line):
             v = _value_at(text, off + m.end())
             if v and _pw_shape(text[v[0]:v[1]]):
@@ -646,7 +488,7 @@ def find_structural_candidates(text: str, block: int = 0) -> list[Span]:
 
     # 4) URL 자리: ?token=X, &api_key=X, https://X@host, https://user:비밀번호@host
     for m in re.finditer(r"[?&](?:access_?token|token|api_?key|key|secret|auth|sig(?:nature)?|password)=", text, re.I):
-        v = _value_at(text, m.end(), url_context=True, url_hash=not m.group().lower().endswith("password="))
+        v = _value_at(text, m.end(), url_context=True)
         if v:
             hits.append(Hit(v[0], v[1], "token", "url"))
     for m in re.finditer(r"https?://([A-Za-z0-9_\-.]{12,})@", text):
@@ -683,16 +525,9 @@ def find_structural_candidates(text: str, block: int = 0) -> list[Span]:
                 and _pw_shape(text[v[0]:v[1]]) and not _codeish(text[v[0]:v[1]]):
             hits.append(Hit(v[0], v[1], "password", "pair"))
     users = "|".join(map(re.escape, _USERNAMES))
-    for m in re.finditer(rf"(?<![A-Za-z0-9_/.:@-])(?:{users})\s*/\s*(?=\S)", text, re.I):   # 한글에 붙은 계정명도 (OCR이 공백을 지운다)
+    for m in re.finditer(rf"(?<![\w/.:@-])(?:{users})\s*/\s*(?=\S)", text, re.I):
         v = _value_at(text, m.end())
         val = text[v[0]:v[1]] if v else ""
-        if not v:
-            # v3.9: `admin / 8882`, `root/changeit` — 숫자뿐(4~8자리)·흔한 약한 단어. 경로(`admin/1234/edit`)는 아니다
-            wv = _weak_token(text, m.end(), need_mark=True)
-            wval = text[wv[0]:wv[1]] if wv else ""
-            if wv and (re.fullmatch(r"\d{4,8}", wval) or wval.lower() in _COMMON_WEAK) and text[wv[1]:wv[1] + 1] not in ("/", ".", ":"):
-                hits.append(Hit(wv[0], wv[1], "password", "pair"))
-                continue
         # v3.2: 소문자+숫자(`admin/seoul422`)도 — 숫자 2개 이상·영문 3개 이상
         if not v:
             rv = re.match(r"[A-Za-z0-9]+(?=\s|$|[가-힣])", text[m.end():])
@@ -700,14 +535,6 @@ def find_structural_candidates(text: str, block: int = 0) -> list[Span]:
                 v, val = (m.end(), m.end() + rv.end()), rv.group()
         if v and "/" not in val and (_strong_pw(val) or _random_alpha(val) or (_pw_shape(val) and not _codeish(val)
                                                           and sum(c.isdigit() for c in val) >= 2 and sum(c.isalpha() for c in val) >= 3)):
-            hits.append(Hit(v[0], v[1], "password", "pair"))
-    for m in re.finditer(r"(?m)^(?=[^\n]*[가-힣])[^\n/]*?(?<![A-Za-z0-9_/.:@-])[A-Za-z][\w.\-]{1,24}(?: /\s?| ?/ )(?=\S)", text):
-        # v3.9: 한글 메모 줄(`깃랩: jieun / Ncluyg&#Rv`, `와이파이 KT_GiGA_5G_2F / 값`). 경로·분수와 헷갈리지 않게 슬래시 한쪽에
-        # 공백이 있어야 하고, 값은 길고(8자 이상) 숫자가 있거나 비밀번호 기호가 있어야 한다
-        v = _value_at(text, m.end())
-        val = text[v[0]:v[1]] if v else ""
-        if v and "/" not in val and _pw_shape(val) and not _codeish(val) and not _URLISH.search(val) \
-                and ((len(val) >= 8 and re.search(r"\d", val)) or re.search(r"[!@#$%^&*]", val)):
             hits.append(Hit(v[0], v[1], "password", "pair"))
     # 공백 쌍 `admin winter@1475#`: 명령어와 겹치는 계정명(git·app·www…)은 빼고, 값이 옵션(`--x`)이면 안 된다
     for m in re.finditer(r"(?<![\w/.:@-])(?:admin|root|administrator|superuser|sa|postgres|guest)[ \t]+(?=[^\s-])", text, re.I):
@@ -727,8 +554,7 @@ def find_structural_candidates(text: str, block: int = 0) -> list[Span]:
     for m in re.finditer(r"(?m)^[ \t]*[\w.\-*]+(?:\. [\w.\-]+)?(?::[\w.\-*]*){2,6}: ?([^\s:]{6,})[ \t]*$", text):
         if re.search(r":\d{2,5}:", m.group()) and _pw_shape(m.group(1)) and m.group().count(":") >= 4:
             hits.append(Hit(m.start(1), m.end(1), "password", "pgpass"))
-    # OCR이 글자를 끼우거나 공백을 지운다(`IDENTIFIED EBY '…'`, `IDENTIFIEDBY'…'`) — 따옴표 값이 뒤따르므로 느슨하게 (v3.11)
-    for m in re.finditer(r"IDENT\w{3,7}\s*\w{0,2}BY\s*(?=['\"])", text, re.I):
+    for m in re.finditer(r"IDENTIFIED\s+BY\s+(?=['\"])", text, re.I):
         v = _value_at(text, m.end())
         if v:
             hits.append(Hit(v[0], v[1], "password", "sql"))
@@ -766,7 +592,6 @@ def find_structural_candidates(text: str, block: int = 0) -> list[Span]:
     return out
 
 
-_KO_UNIT = re.compile(r"\s?(?:자리|글자|자(?![가-힣])|년|월|일|회|개|번|분|초|시간|시(?![가-힣])|원|명|차|호|층|주|단계|%|퍼센트|이상|이하|미만|초과)")
 _SPACED_KO = tuple(" ".join(k) for k in ("비밀번호", "패스워드", "비번", "암호", "토큰", "계정"))
 
 
@@ -836,15 +661,7 @@ def _cw(ln) -> float:
 
 
 # 라벨로 받지 않는 일반 머리글 단어 — 'Key'·'Value' 열 머리글
-# 머리글 줄이 아니라 문장·버튼 줄에 나오는 말
-_HEADER_STOP = frozenset({"the", "your", "a", "an", "to", "is", "are", "for", "and", "or", "of", "in", "on", "with", "reset", "enter",
-                          "change", "forgot", "new", "old", "confirm", "current", "please", "now", "here", "sign", "show", "hide",
-                          "set", "use", "this", "that", "must", "not", "no", "be", "if", "when", "click", "save", "update", "from"})
 _GENERIC_LABEL = frozenset({"key", "keys", "value", "auth", "sig", "signature", "credential", "credentials", "csrf"})
-
-
-_PARAM_TYPE = re.compile(r"(?:\s+(?:\*\s*)?(?:string|integer|boolean|number|object|array|required|optional|\((?:query|body|header|path|formData)\))"
-                         r"(?:\(\$?\w+\))?)+\s*$", re.I)
 
 
 def label_type(text: str) -> str | None:
@@ -852,7 +669,6 @@ def label_type(text: str) -> str | None:
 
     값이 같은 줄에 있거나(`key: value`, `KEY=…`), 문장이거나(단어 6개 이상), 키워드가 끝 단어가 아니면 라벨이 아니다."""
     t = text.strip().rstrip(":*").strip()
-    t = _PARAM_TYPE.sub("", t).rstrip(":* ").strip() or t   # `password string`, `token * required (query)` (v3.9)
     if not t or len(t) > 40 or re.search(r"[=|{}\[\]();]|:\s*\S|https?://", t):
         return None
     words = t.split()
@@ -872,32 +688,9 @@ def label_type(text: str) -> str | None:
     return match_keyword(last) or (match_keyword("".join(words[-2:])) if len(words) >= 2 else None)
 
 
-def _first_value(ln, start: int = 0, loose: bool = False, weak: str = "") -> tuple[int, int] | None:
+def _first_value(ln, start: int = 0, loose: bool = False) -> tuple[int, int] | None:
     """줄의 start부터 첫 값 토큰 (앞 공백 건너뜀). 라벨 옆·아래 칸 값으로 받을 만한 모양일 때만.
-    loose: 비밀번호·시크릿 라벨 칸 — 숫자 없는 무작위 영문(`VfNEGNpxRUF`)도 받는다.
-    weak: 비밀번호 전용 칸이면 약한 값도 받는다(v3.9). "cell" = 그 값이 줄의 나머지 전부일 때만(라벨 옆·아래 칸),
-          "token" = 그 자리의 토큰 하나(표의 열 — OCR이 한 행의 칸들을 한 줄로 읽는다)."""
-    v = _first_value_strict(ln, start, loose)
-    if v or not weak:
-        return v
-    t = _pipe_norm(ln.text)
-    s = start + (len(t[start:]) - len(t[start:].lstrip()))
-    m = re.match(r"[=:]\s*", t[s:])
-    if m:
-        s += m.end()
-    tm = re.match(r"[^\s|]+", t[s:])
-    if not tm:
-        return None
-    val = tm.group().rstrip(",;")
-    if weak == "cell" and t[s + tm.end():].strip(" |"):
-        return None
-    # 글자뿐인 단어는 흔한 약한 비밀번호일 때만 — 표의 옆 칸 값(`team`, `ops`)이 열이 밀려 비밀번호 칸 아래에 올 수 있다
-    if not _weak_slot_value(val) or not (re.search(r"\d|[!@#$%^&*]", val) or val.lower() in _COMMON_WEAK):
-        return None
-    return s, s + len(val)
-
-
-def _first_value_strict(ln, start: int = 0, loose: bool = False) -> tuple[int, int] | None:
+    loose: 비밀번호·시크릿 라벨 칸 — 숫자 없는 무작위 영문(`VfNEGNpxRUF`)도 받는다."""
     t = _pipe_norm(ln.text)
     s = start + (len(t[start:]) - len(t[start:].lstrip()))
     m = re.match(r"[=:]\s*", t[s:])
@@ -949,10 +742,9 @@ def find_layout_candidates(blocks: Sequence) -> list[Span]:
                            if l2 is not ln and x + w - cw < l2.box[0] <= x + w + 40 * cw
                            and min(y + h, l2.box[1] + l2.box[3]) - max(y, l2.box[1]) > 0.5 * min(h, l2.box[3]))
             loose = typ in ("password", "api_key")
-            weak_cell = "cell" if typ == "password" and len(ln.text.split()) <= 2 else ""
             if right:
                 bj, l2, off2 = lines[right[0][1]]
-                v = _first_value(l2, loose=loose, weak=weak_cell)
+                v = _first_value(l2, loose=loose)
                 if v:
                     add(bj, off2, v, typ, "layout-right")
             # (b)(c) 아래 칸 · 같은 열의 아래 행들
@@ -964,7 +756,7 @@ def find_layout_candidates(blocks: Sequence) -> list[Span]:
                 h2 = l2.box[3]
                 if y2 - prev_bottom > 2.6 * max(h, h2) or label_type(l2.text):
                     break
-                v = _first_value(l2, loose=loose, weak=weak_cell)
+                v = _first_value(l2, loose=loose)
                 if v is None:
                     # OCR이 깨뜨린 첫 행(`$**N%ODyi jgR` — 기호가 섞이고 한글 없음) 하나는 건너뛰고 열을 계속 본다 (v2 dev browser_076)
                     if first and not skipped and loose and re.search(r"[!#$%^&*@]", l2.text) and not _HANGUL.search(l2.text):
@@ -994,7 +786,7 @@ def find_layout_candidates(blocks: Sequence) -> list[Span]:
                     if len(c2) <= col:
                         continue
                     a = sum(len(c) + 1 for c in c2[:col])
-                    v = _first_value(l2, a, loose=ctyp == "password", weak="token" if ctyp == "password" else "")
+                    v = _first_value(l2, a, loose=ctyp == "password")
                     if v and v[1] <= a + len(c2[col]):
                         add(bj, off2, v, ctyp, "layout-pipe")
         # (e) 머리글 줄 안의 키워드 단어 x 구간 → 아래 줄들(다른 블록 포함)의 같은 x 값.
@@ -1008,10 +800,6 @@ def find_layout_candidates(blocks: Sequence) -> list[Span]:
         if not table_header and 3 <= len(words) <= 8 and all(len(w) <= 8 for w in words) \
                 and not re.search(r"[=:;,.!?(){}\[\]]", ln.text) and sum(bool(_HANGUL.search(w)) for w in words) >= len(words) - 1:
             table_header = True   # OCR이 칸 사이를 공백 하나로 읽은 한글 머리글 줄 `서버 용도 아이디 비밀번호` (v3.6)
-        if not table_header and 3 <= len(words) <= 8 and all(re.fullmatch(r"[A-Za-z][A-Za-z_]{0,15}", w) for w in words) \
-                and not any(w.lower() in _HEADER_STOP for w in words) \
-                and (ln.text == ln.text.lower() or all(w[0].isupper() for w in words)):
-            table_header = True   # 영문 열 이름 줄 `id username password api_token` — DB 관리 화면·노트북 표 (v3.9)
         for wm in (re.finditer(r"[A-Za-z][A-Za-z_\-]{2,}|[가-힣]{2,}", ln.text) if table_header else ()):
             wtyp = label_type(wm.group())
             if not wtyp or (wm.start() == len(ln.text) - len(ln.text.lstrip()) and wm.end() >= len(ln.text.rstrip(" :*"))):
@@ -1023,20 +811,6 @@ def find_layout_candidates(blocks: Sequence) -> list[Span]:
             cw = _cw(ln)
             y, h = ln.box[1], ln.box[3]
             prev_bottom = y + h
-            # 다른 머리글 칸들의 x 구간 — 약한 값은 그 행이 표의 행일 때만 받는다(같은 높이에 다른 칸 아래 값이 하나 이상)
-            others = [(_char_x(ln, o.start()), _char_x(ln, o.end() - 1) + cw) for o in re.finditer(r"\S+", ln.text) if o.start() != wm.start()]
-
-            def table_row(l2) -> bool:
-                y2, h2 = l2.box[1], l2.box[3]
-                for _, l3, _ in lines:
-                    if min(y2 + h2, l3.box[1] + l3.box[3]) - max(y2, l3.box[1]) <= 0.5 * min(h2, l3.box[3]):
-                        continue
-                    for t3 in re.finditer(r"\S+", l3.text):
-                        x3 = _char_x(l3, t3.start())
-                        if any(a - 1.5 * cw <= x3 <= b for a, b in others):
-                            return True
-                return False
-
             for y2, j in sorted((l2.box[1], j) for j, (_, l2, _) in enumerate(lines) if l2.box[1] > y + 0.5 * h):
                 bj, l2, off2 = lines[j]
                 if y2 - prev_bottom > 2.6 * max(h, l2.box[3]):
@@ -1044,34 +818,8 @@ def find_layout_candidates(blocks: Sequence) -> list[Span]:
                 for tm in re.finditer(r"\S+", l2.text):
                     if x0 - 1.5 * cw <= _char_x(l2, tm.start()) <= x1:
                         v = _first_value(l2, tm.start())
-                        if not (v and v[0] == tm.start()) and wtyp == "password" and table_row(l2):
-                            v = _first_value(l2, tm.start(), weak="token")
                         if v and v[0] == tm.start():
                             add(bj, off2, v, wtyp, "layout-colx")
-                        break
-                prev_bottom = max(prev_bottom, y2 + l2.box[3])
-        # (h) 머리글 칸이 칸마다 따로 읽힌 표(v3.9): 이 줄은 라벨 한 칸(`pw`, `password`)이고 같은 높이에 다른 짧은 칸이 둘 이상 있다.
-        #     아래 줄들에서 이 칸의 x 구간에 시작하는 토큰을 값으로 본다 — (b)(c)는 줄의 시작 x만 봐서, OCR이 한 행을 한 줄로 읽으면
-        #     (`2 minsu.kim changeit`) 못 찾았다 (개발용 화면 dbadmin-users)
-        if typ and len(ln.text.split()) <= 2:
-            x, y, w, h = ln.box
-            cw = _cw(ln)
-            head_cells = [(l3.box[0], l3.box[0] + l3.box[2]) for _, l3, _ in lines
-                          if l3 is not ln and len(l3.text) <= 30 and len(l3.text.split()) <= 3
-                          and min(y + h, l3.box[1] + l3.box[3]) - max(y, l3.box[1]) > 0.5 * min(h, l3.box[3])]
-            prev_bottom = y + h
-            for y2, j in (sorted((l2.box[1], j) for j, (_, l2, _) in enumerate(lines) if l2.box[1] > y + 0.5 * h)
-                          if len(head_cells) >= 2 else ()):
-                bj, l2, off2 = lines[j]
-                if y2 - prev_bottom > 2.6 * max(h, l2.box[3]):
-                    break
-                for tm in re.finditer(r"\S+", l2.text):
-                    if x - 1.5 * cw <= _char_x(l2, tm.start()) <= x + w:
-                        v = _first_value(l2, tm.start(), loose=typ in ("password", "api_key"))
-                        if not (v and v[0] == tm.start()) and typ == "password":
-                            v = _first_value(l2, tm.start(), weak="token")
-                        if v and v[0] == tm.start():
-                            add(bj, off2, v, typ, "layout-colx")
                         break
                 prev_bottom = max(prev_bottom, y2 + l2.box[3])
         # (g) SQL INSERT 머리글 줄과 값 튜플 줄이 다른 블록으로 나뉜 경우(들여쓴 튜플) — 머리글의 password 열 순번으로
@@ -1251,12 +999,7 @@ def find_chat_answer_candidates(blocks: Sequence) -> list[Span]:
         if len(token.split()) != 1:
             continue
         v = token.rstrip(".,~")
-        # v3.9: 답 말풍선의 숫자뿐(`161281`)·숫자 없는 생성 값(`OaLkfVsNF%o`)도 — 위에 비밀번호 질문이 있을 때만 켜지는 자리다.
-        # 사전 단어(`admin`)는 받지 않는다: 폼의 아이디 칸 값이 혼자 한 줄일 때가 많다(v2 dev browser_048·132 오탐)
-        weak = _weak_slot_value(v) and (bool(re.fullmatch(r"\d{4,8}", v)) or _random_alpha(v)
-                                       or (len(v) >= 8 and re.search(r"[!@#$%^&*]", v) and re.search(r"[a-z]", v)
-                                           and re.search(r"[A-Z]", v) and not _URLISH.search(v)))
-        if not (_lower_pw(v) or _chat_pw(v) or weak):
+        if not (_lower_pw(v) or _chat_pw(v)):
             continue
         x, y, w, h = ln.box
         above = []

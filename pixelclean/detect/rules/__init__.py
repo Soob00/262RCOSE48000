@@ -10,27 +10,20 @@ from pixelclean.detect.rules.structural import find_structural_candidates
 from pixelclean.schema import Span
 
 # 후보 생성 규칙·줄바꿈 잇기·판별 보정의 버전. 응답·로그의 model_version 앞에 붙는다(판별기 가중치와 따로 바뀐다)
-RULES_VERSION = "rules-v3.11.1"
+RULES_VERSION = "rules-v3.8.3"
 
 # OCR은 "-----"를 "-"나 "—"로 줄여 읽는다. 대시 개수에 관대하게 잡는다.
 _DASH = r"[-–—_~]+"
-# OCR이 머리줄 뒤쪽 대시를 못 읽으면(`-----BEGIN PRIVATE KEY`) 블록이 열리지 않아 본문이 줄마다 엔트로피 후보로만 가려지고
-# 짧은 꼬리가 샜다 → `KEY`가 줄 끝이면 뒤 대시 없이도 머리줄이다. 앞 대시는 둘 이상(마크다운 목록 `- BEGIN PRIVATE KEY`는 아니다) (v3.10)
-_PEM_BEGIN = re.compile(rf"{_DASH}\s*BEG[I1l]N[ A-Z0-9]*PR[I1l]VATE\s*KEY(?:\s*BLOCK)?\s*{_DASH}"
-                        rf"|[-–—_~]{{2,}}\s*BEG[I1l]N[ A-Z0-9]*PR[I1l]VATE\s*KEY(?:\s*BLOCK)?[ \t]*(?=\n|\Z)")
+_PEM_BEGIN = re.compile(rf"{_DASH}\s*BEG[I1l]N[ A-Z0-9]*PR[I1l]VATE\s*KEY(?:\s*BLOCK)?\s*{_DASH}")
 _PEM_END = re.compile(rf"{_DASH}\s*END[ A-Z0-9]*PR[I1l]VATE\s*KEY(?:\s*BLOCK)?\s*{_DASH}")
-_PEM = re.compile(rf"(?:{_PEM_BEGIN.pattern}).*?(?:{_PEM_END.pattern}|\Z)", re.S)
+_PEM = re.compile(rf"{_PEM_BEGIN.pattern}.*?(?:{_PEM_END.pattern}|\Z)", re.S)
 # 스킴·구분자에 OCR 혼동을 허용한다: o↔0, l↔1↔I, s↔5, ://가 ;// 또는 :/ 로 읽히는 경우. 홀드아웃 미탐 13~15건이 전부
 # "노이즈 3%가 scheme://를 깨서 정규식 실패"였다(ablation의 connection_string/other). 사용자명·비밀번호·호스트 구조는 그대로 요구한다.
 # 2026-10-27 이미지 변형(축소·재압축) 강건성 분석에서 추가: `\b` 대신 ASCII 경계(한글 바로 뒤 `쪽은amqp:/`에서 \b가 실패),
 # `mysq://`(l 탈락), 비밀번호 안 OCR 공백(`hello_517 !! @cache`: 기호로 시작하는 짧은 조각만), `@` 앞뒤 공백.
-_CONN_SCHEME = (
+_CONN = re.compile(
     r"(?<![A-Za-z0-9])(?:p[o0]stgres(?:q[l1I]?)?|p[o0]stgre|mysq[l1I]?|mariadb|m[o0]ng[o0]db(?:\+ ?s ?rv)?|redis{1,2}|redi[s5]{1,2}|"
     r"am[qg]p[s5]?|m[s5]{2}q[l1I]|[s5]q[l1I]server|jdbc:[a-z0-9]+)"
-    # SQLAlchemy식 드라이버 접미사 `postgresql+psycopg2://`, `mysql+pymysql://` (v3.9 — 개발용 화면 6/6 미탐)
-    r"(?:\+ ?[a-z][a-z0-9]{1,11})?")
-_CONN = re.compile(
-    _CONN_SCHEME +
     # 사용자명 뒤 OCR 공백(`skinnerpeter :Master…`), 비밀번호 속 공백 뒤 숫자 조각(`Korea 462!l@…`)도 허용 (2026-10-28)
     # 비밀번호 속 '@'(`seoul@229*@prod-db…`): 비밀번호 칸은 '@'까지 먹고 되돌아가 마지막 '@'에서 호스트를 시작한다
     # 사용자명은 비어도 된다: `redis://:비밀번호@cache:6379` (룰북 v3.8.1 D1)
@@ -38,28 +31,12 @@ _CONN = re.compile(
     # OCR이 호스트의 '.' 뒤에 공백을 넣는다(`@db. internal:5432/app`, 실화면 dev 2건) — 점 뒤 공백 + 호스트 조각만 잇는다
     r"(?:(?<=\.)\s(?=[a-z][a-z0-9-]*[.:/])[^\s\"'<>]+)?", re.I)
 
-# OCR이 구분자 옆에 공백을 넣은 접속 문자열 (v3.10): `postgres: //svc : 비밀번호@ledger-pg. corp: 5432/svc`. 값의 글자는 다 맞게
-# 읽혔는데 _CONN이 처음부터 맞지 않아 비밀번호 조각만 엔트로피 후보가 됐다 — 레드팀 실사용 미탐의 최대 유형(48건 중 12건, 큰 글씨 터미널).
-# _CONN이 이미 받는 공백(사용자명 쌍점 앞, `@` 앞뒤, 호스트 점 뒤)에 더해 넷을 받는다:
-#   스킴 쌍점 뒤(`postgres: //`) · 사용자명 쌍점 뒤(`svc: 비밀번호` — 뒤 조각이 6자 이상일 때만)
-#   호스트 점 앞(`ledger-pg . corp`) · 포트 쌍점 앞뒤(`corp : 5432`, `corp: 5432` — 뒤가 포트 숫자일 때만)
-# 그리고 비밀번호 안 공백 하나: 뒤 조각이 곧바로 `@`로 이어질 때만(`svc:Hq 7ZtLm…Ga8@host`).
-# 화면 전체에서 "좁은 공백을 지우는" 방식은 쓰지 않는다 — 보통 공백의 17~32%도 글리프 간격이 좁다. 스킴이 보이는 자리의 구분자 옆만 본다
-_CONN_SPACED = re.compile(
-    _CONN_SCHEME +
-    r" ?[:;] ?/{1,2}[^\s:;/@\"']*(?: ?[:;]| ?[:;] (?=[^\s\"']{6}))"
-    r"[^\s\"']+(?: [^\sA-Za-z@\"'][^\s\"']{0,8})*(?: [^\s\"'@]{1,40}(?=\s?@))?\s?@\s?[^\s\"'<>@]+"
-    r"(?:(?<=\.) (?=[a-z][a-z0-9-]*[.:/])[^\s\"'<>]+"
-    r"| \. ?(?=[a-z][a-z0-9-]* ?[.:/])[^\s\"'<>]+"
-    r"|(?: ?: |(?<=:) | :)(?=\d{2,5}(?:[/?]|(?![A-Za-z0-9])))[^\s\"'<>]+)*", re.I)
-
 # 룰북 v3.8.1 D1: DB 밖 스킴(https·ftp·smb·ssh·git·ldap …)도 `user:비밀번호@host`가 들어 있으면 URL 전체를 접속 문자열로 본다.
 # 비밀번호 칸에 '/'를 허용하지 않는다 — `http://localhost:3000/users/@alice` 같은 경로 속 '@'를 자격증명으로 읽지 않게.
 # 사용자명은 비어도 된다(`redis://:pw@cache`는 DB 스킴이라 위 _CONN, 여기서는 `https://:pw@host`)
 _CONN_URL = re.compile(
     r"(?<![A-Za-z0-9])(?:https?|s?ftps?|smb|cifs|ssh|svn|git|wss?|ldaps?|rsync|davs?)://"
-    # 둘째 꼴: OCR이 `@` 옆에 공백을 넣었다(`https://deploy:값 @git`). 포트(`https://host:8080 @alice`)가 아니게 6자 이상·숫자뿐 아님 (v3.11)
-    r"[\w.\-%]{0,40}:(?:[^\s/\"'<>]+@|(?!\d+ ?@)[^\s/\"'<>]{6,} ?@ ?)[A-Za-z0-9\[][^\s\"'<>@]*", re.I)
+    r"[\w.\-%]{0,40}:[^\s/\"'<>]+@[A-Za-z0-9\[][^\s\"'<>@]*", re.I)
 
 
 # 공급자 접두어 키에서 OCR이 구분자 `_`·`-`를 공백·점·엔대시로 읽은 경우(`sk_live Payj…`, `ghp.Ime5…`, `xoxb 6820…`).
@@ -123,24 +100,13 @@ def _pem_body(text: str, m: re.Match) -> tuple[int, int]:
 # 실패한다. 사용자명:… 뒤에 점 있는 호스트와 포트가 이어지는 구조를 요구한다(`redis://host:6379`, `postgres://db.internal:5432`는 안 걸린다).
 _CONN_NO_AT = re.compile(
     r"(?<![A-Za-z0-9])(?:p[o0]stgres(?:q[l1I]?)?|mysq[l1I]?|mariadb|m[o0]ng[o0]db(?:\+ ?s ?rv)?|redis{1,2}|amqp[s5]?|mssql)"
-    r"(?:\+ ?[a-z][a-z0-9]{1,11})?[:;]/{1,2}[^\s:;/@\"']+[:;][^\s/@\"':]{3,}?(?: [^\s/@\"':]{1,10}?){0,2}"   # OCR 공백 2개까지(`gksrmf_929 !! Q10.0.3.17`)
+    r"[:;]/{1,2}[^\s:;/@\"']+[:;][^\s/@\"':]{3,}?(?: [^\s/@\"':]{1,10}?){0,2}"   # OCR 공백 2개까지(`gksrmf_929 !! Q10.0.3.17`)
     r"\.(?:[A-Za-z][\w.\-]*|\d{1,3}(?:\.\d{1,3}){1,2}):\d{2,5}(?:/[\w.\-]*)?", re.I)   # IP 호스트·비밀번호 속 OCR 공백 1개
 # 같은 경우인데 호스트에 점이 없다(compose 서비스명 `postgres://postgres:postgres0db:5432/app`, 룰북 D2 — 렌더 확인 2026-11-06).
 # `사용자:X:포트`는 '@'가 없으면 URL 문법에 없는 꼴이라 X가 비밀번호+호스트다. X는 글자로 끝나야 한다(`h1:27017,h2:27017`은 숫자)
 _CONN_NO_AT_BARE = re.compile(
     r"(?<![A-Za-z0-9])(?:p[o0]stgres(?:q[l1I]?)?|mysq[l1I]?|mariadb|m[o0]ng[o0]db(?:\+ ?s ?rv)?|redis{1,2}|amqp[s5]?|mssql)"
-    r"(?:\+ ?[a-z][a-z0-9]{1,11})?[:;]/{1,2}[^\s:;/@\"']+[:;][^\s/@\"':,]{3,}(?<=[A-Za-z]):\d{2,5}(?:/[\w.\-]*)?", re.I)
-# OCR이 스킴 뒤 `//`를 통째로 빠뜨렸다(`postgres:svc:비밀번호@ledger-pg.corp:5432/svc`, 어두운 채팅 화면). 슬래시가 없으면 스킴이라는
-# 증거가 약하므로 `사용자:비밀번호@호스트:포트`가 전부 있을 때만 (v3.10)
-_CONN_NO_SLASH = re.compile(
-    r"(?<![A-Za-z0-9])(?:p[o0]stgres(?:q[l1I]?)?|mysq[l1I]?|mariadb|m[o0]ng[o0]db(?:\+ ?s ?rv)?|redis{1,2}|amqp[s5]?|mssql)"
-    r"(?:\+ ?[a-z][a-z0-9]{1,11})?[:;](?!/)[A-Za-z0-9_.\-]{1,32}[:;][^\s/@\"':]{6,}@[A-Za-z0-9][\w.\-]*:\d{2,5}(?:/[\w.\-]*)?", re.I)
-
-
-def conn_search(text: str) -> re.Match | None:
-    """줄바꿈 잇기(pipeline)가 이어 붙인 줄을 다시 볼 때 쓰는 접속 문자열 검사 — 기본 꼴이 먼저, 없으면 OCR 공백 관용 꼴,
-    그다음 DB 밖 스킴의 자격증명 URL(`https://deploy:값@` ↵ `git.acme.io/…` — D1은 모든 스킴이다, v3.11)."""
-    return _CONN.search(text) or _CONN_SPACED.search(text) or _CONN_URL.search(text)
+    r"[:;]/{1,2}[^\s:;/@\"']+[:;][^\s/@\"':,]{3,}(?<=[A-Za-z]):\d{2,5}(?:/[\w.\-]*)?", re.I)
 
 
 def find_structural(text: str, block: int = 0) -> list[Span]:
@@ -151,17 +117,9 @@ def find_structural(text: str, block: int = 0) -> list[Span]:
         if e > s:
             spans.append(Span(block=block, start=s, end=e, type="private_key", confidence=0.97, source="rule",
                               rule_id="pem-block"))
-    conn = [m.span() for m in _CONN.finditer(text)]
-    for m in _CONN_SPACED.finditer(text):
-        # 공백 관용 꼴은 기본 꼴이 못 잡았거나 중간에서 끊긴 것을 넓힐 때만 쓴다(`…@ledger-pg` → `…@ledger-pg . corp : 5432/svc`)
-        # 포트·경로까지 끝난 것은 넓히지 않는다 — 뒤의 ` : 30 replicas`는 문장이다
-        over = [c for c in conn if min(m.end(), c[1]) > max(m.start(), c[0])]
-        if m.span() not in conn and all(m.start() <= a and b <= m.end() and not re.search(r":\d{2,5}(?:/\S*)?$", text[a:b])
-                                        for a, b in over):
-            conn = [c for c in conn if c not in over] + [m.span()]
-    spans += [Span(block=block, start=a, end=b, type="connection_string", confidence=0.9, source="rule", rule_id="conn-string")
-              for a, b in sorted(conn)]
-    for rx in (_CONN_NO_AT, _CONN_NO_AT_BARE, _CONN_NO_SLASH, _CONN_URL):
+    spans += [Span(block=block, start=m.start(), end=m.end(), type="connection_string",
+                   confidence=0.9, source="rule", rule_id="conn-string") for m in _CONN.finditer(text)]
+    for rx in (_CONN_NO_AT, _CONN_NO_AT_BARE, _CONN_URL):
         spans += [Span(block=block, start=m.start(), end=m.end(), type="connection_string", confidence=0.9, source="rule",
                        rule_id="conn-string") for m in rx.finditer(text)
                   if not any(min(m.end(), q.end) > max(m.start(), q.start) for q in spans)]
@@ -183,41 +141,24 @@ def find_pem_across_blocks(texts: list[str]) -> list[Span]:
     """OCR이 PEM 헤더·본문·푸터를 서로 다른 블록으로 쪼갠 경우: BEGIN이 열린 뒤 END까지의 블록을 통째로 잡는다."""
     spans: list[Span] = []
     opened_at: int | None = None
-    idle = 0   # BEGIN 뒤로 본문 줄이 하나도 없던 블록 수
-    numbered = False
     for i, text in enumerate(texts):
         if opened_at is None:
             m = _PEM_BEGIN.search(text)
             if m and not _PEM_END.search(text, m.end()):
-                opened_at, idle = i, 0
-                # 머리줄 앞에 줄 번호가 있으면(`4 -----BEGIN …`) IDE 화면이다 — 본문 줄 앞의 번호는 가리지 않는다
-                numbered = re.search(r"(?:^|\n)[ \t]*\d{1,4}[ \t]+$", text[:m.start()]) is not None
+                opened_at = i
             continue  # BEGIN이 있는 블록 자체는 find_structural이 \Z까지 잡는다
         end = _PEM_END.search(text)
         stop = end.start() if end else len(text)
         # 본문처럼 생긴 줄만 가린다. 읽기 순서로 BEGIN과 END 사이에 끼어든 사이드바(파일 이름)·줄 번호 칸을 통째로
         # 가리던 문제(실화면 dev ide_033: `server.key`·`.gitignore`·`Dockerfile`·`1`이 개인 키로 가려짐)
         pos = 0
-        rows = text[:stop].split("\n")
-        body = [_pem_body_line(line) for line in rows]
-        for k, line in enumerate(rows):
-            # 줄바꿈으로 남은 짧은 꼬리(`==`, `x+tgjQwJ`): 패딩(`=`)으로 끝나거나 본문 줄 사이에 끼어 있을 때만 — 16자 미만이라
-            # 본문 줄 조건을 못 넘어 그 줄만 보였다 (v3.9, 개발용 화면의 좁은 말풍선 PEM)
-            t = line.strip()
-            # 숫자뿐인 조각은 줄 번호다(END 줄 앞에 혼자 읽힌 `27`) (v3.10)
-            tail = (not body[k] and 2 <= len(t) < 16 and re.fullmatch(r"[A-Za-z0-9+/]*={0,2}", t) is not None
-                    and not re.fullmatch(r"\d{1,4}", t)
-                    and (t.endswith("=") or (k > 0 and body[k - 1] and (k + 1 == len(rows) or body[k + 1]))))
-            if body[k] or tail:
-                lead = re.match(r"[ \t]*\d{1,4}[ \t]+(?=\S)", line) if numbered and body[k] else None
-                a = pos + (lead.end() if lead else len(line) - len(line.lstrip()))
+        for line in text[:stop].split("\n"):
+            if _pem_body_line(line):
+                a = pos + len(line) - len(line.lstrip())
                 spans.append(Span(block=i, start=a, end=pos + len(line.rstrip()), type="private_key", confidence=0.9,
                                   source="rule", rule_id="pem-block"))
             pos += len(line) + 1
-        # 푸터를 못 찾아도 무한정 번지지 않게: 본문 없는 블록(사이드바·줄 번호 칸)이 8개 이어지면 닫는다. 본문·꼬리 블록은 세지 않는다 —
-        # IDE에서 본문 줄과 줄바꿈 꼬리가 줄마다 다른 블록이면 여섯째 본문 줄에서 닫혀 그 뒤 꼬리가 샜다 (v3.10)
-        idle = 0 if any(body) else idle + 1
-        if end or idle >= 8 or i - opened_at >= 48:
+        if end or i - opened_at >= 8:  # 푸터를 못 찾아도 무한정 번지지 않게
             opened_at = None
     return spans
 

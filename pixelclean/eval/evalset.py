@@ -34,7 +34,6 @@ from pixelclean.detect.pipeline import default_scope, detect, normalize_ocr_text
 from pixelclean.eval.attrib import LABELS, STAGES, attribute, trace
 from pixelclean.eval.metrics import OVERLAP, box_coverage, box_iou, masked_area, percentile, substring_edit_distance, wilson
 from pixelclean.ocr.engine import load_engine, run_ocr
-from pixelclean.ocr.preprocess import target_height
 from pixelclean.schema import AUX_TYPES, SECRET_TYPES, TextLine
 
 CACHE_FORMAT = "pixelclean-ocr-cache"
@@ -78,7 +77,6 @@ def load_cache(path: Path, want: dict) -> tuple[dict, dict[str, list[TextLine]]]
     if doc.get("format") != CACHE_FORMAT:
         raise SystemExit(f"{path}: OCR 캐시 형식이 아니다")
     meta = doc["meta"]
-    meta.setdefault("target_height", "0")   # 이 칸이 생기기 전의 캐시는 옛 확대 규칙(20px 미만이면 2배)으로 만든 것이다
     diff = {k: (meta.get(k), v) for k, v in want.items() if meta.get(k) != v}
     if diff:
         raise SystemExit(f"{path}: 다른 OCR 설정으로 만든 캐시다 (캐시, 요청) {diff} — 설정마다 캐시 파일을 따로 쓴다")
@@ -132,7 +130,7 @@ def main() -> None:
     modes = args.modes.split(",")
     full = modes[-1]   # OCR 기준 미탐·지연은 마지막 모드(보통 full = 제품 경로)로 낸다
     want = {"rec_lang": args.rec_lang or "default", "ocr": os.environ.get("PIXELCLEAN_OCR", "auto"),
-            "det_limit": os.environ.get("PIXELCLEAN_DET_LIMIT", "0"), "target_height": f"{target_height():g}"}
+            "det_limit": os.environ.get("PIXELCLEAN_DET_LIMIT", "0")}
     meta, cache = dict(want), {}
     if args.ocr_cache:
         _refuse_tracked(args.ocr_cache)

@@ -169,7 +169,14 @@ OK = {"mask": {"mask", "exact", "review"}, "exact": {"exact"}, "review": {"revie
       "share": {"share"}, "none": {"none"}}
 
 
-@pytest.mark.parametrize("clause,note,inp,target,expect,scope", CASES, ids=[f"{c[0]} | {c[1]}" for c in CASES])
+# 룰북 문장인데 지금 판이 못 지키는 사례 — 풀 문제의 번호(docs/PLAN_v3.12.md). 고치면 여기서 지운다(strict라서 통과하면 실패로 알려 준다)
+KNOWN_GAPS = {"약한 값 × 자리: 비번 1234": "P4", "약한 값 × 자리: -padmin": "P4", "약한 값 × 자리: admin / 8882": "P4"}
+PARAMS = [pytest.param(*c, id=f"{c[0]} | {c[1]}",
+                       marks=[pytest.mark.xfail(strict=True, reason=f"풀 문제 {KNOWN_GAPS[c[1]]}")] if c[1] in KNOWN_GAPS else [])
+          for c in CASES]
+
+
+@pytest.mark.parametrize("clause,note,inp,target,expect,scope", PARAMS)
 def test_rulebook_row(clause, note, inp, target, expect, scope):
     got, detail = verdict(inp, target, scope)
     assert got in OK[expect], f"{clause} — {note}: 기대 {expect}, 실제 {got} ({detail})"

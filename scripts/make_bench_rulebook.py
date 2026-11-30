@@ -86,6 +86,15 @@ def cases() -> list[dict]:
     add(D2, "DB_PASSWORD=admin", lambda m, k: "DB_PASSWORD=" + m.s(k, "password", "admin"))
     add(D2, "숫자뿐인 값 할당", lambda m, k: "MYSQL_ROOT_PASSWORD=" + m.s(k, "password", str(m.r.randint(1000, 999999))))
     add(D2, "비번 숫자", lambda m, k: "와이파이 비번 " + m.s(k, "password", str(m.r.randint(1000, 99999999))))
+    add(D2, "-p 약한 값", lambda m, k: "mysql -u root -p" + m.s(k, "password", m.r.choice(["admin", "letmein", str(m.r.randint(1000, 999999))])) + " -h prod-db.internal")
+    add(D2, "계정/숫자 쌍", lambda m, k: "관리자 페이지 admin / " + m.s(k, "password", str(m.r.randint(1000, 99999999))))
+    add("비밀번호 D3", "판별기가 내릴 만한 단어형 값", lambda m, k: "password: " + m.s(k, "password", "mypassword" + str(m.r.randint(10, 99))))
+    # 화면 배치로만 알 수 있는 자리 — 관리 화면(admin)에서만
+    add(P, "라벨 옆 칸", lambda m, k: ("form", m.r.choice(["Password", "비밀번호", "DB Password"]), m.s(k, "password", m.strong()), "right"), only="admin")
+    add(P, "라벨 아래 칸", lambda m, k: ("form", m.r.choice(["Password", "Client Secret", "비밀번호"]), m.s(k, "password", m.strong()), "below"), only="admin")
+    add(P, "표 열", lambda m, k: ("table", [m.s(k, "password", m.strong()), m.s(k, "password", m.rand_pw())]), only="admin")
+    add(D2, "표 열의 약한 값", lambda m, k: ("table", [m.s(k, "password", m.r.choice(["letmein", "changeit", "admin"])),
+                                                  m.s(k, "password", str(m.r.randint(100000, 99999999)))]), only="admin")
 
     add(N, "postgres URL", lambda m, k: "DATABASE_URL=" + m.s(k, "connection_string", f"postgres://app:{m.rand_pw()}@prod-db.internal:5432/app"))
     add(N, "mongodb URL", lambda m, k: m.s(k, "connection_string", f"mongodb://indexer:{m.strong()}@store-1:27017/tickets"))
@@ -108,6 +117,7 @@ def cases() -> list[dict]:
     add(G, "UUID", lambda m, k: "request_id: " + m.d(k, "hash_or_id", m.sc.uuid()))
     add(G, "코드 식", lambda m, k: "token = " + m.d(k, "hash_or_id", "token[:-1]"))
     add(G, "혼자 있는 호스트명", lambda m, k: "배포 대상: " + m.d(k, "hash_or_id", "prod-db-01.internal"))
+    add(G, "공유 링크", lambda m, k: "회의록 " + m.d(k, "hash_or_id", "https://docs.google.com/document/d/1" + m.f._s(ALNUM + "-_", 43) + "/edit"))
     return c
 
 
@@ -163,6 +173,31 @@ def chat(m: Maker, picked: list[dict], dark: bool, size: int) -> tuple[str, int]
     return page(f"<div style='background:{bg};padding:10px;margin:-14px'>{rows}</div>", dark, SANS, size), round(size * 30) + 40
 
 
+def admin(m: Maker, picked: list[dict], dark: bool, size: int) -> tuple[str, int]:
+    """관리 화면: 라벨-값 폼, 사용자 표, 그 밖의 사례는 설정 줄로. 라벨·머리글과 값의 관계가 좌표에만 있다."""
+    r = m.r
+    users = ["minsu.kim", "jieun", "svc-deploy", "ops01", "readonly"]
+    parts = [f"<h3 style='margin:.2em 0 .6em'>{r.choice(['서비스 설정', 'Account settings', '접속 정보'])}</h3>"]
+    for c in picked:
+        out = c["fn"](m, c["case"])
+        if isinstance(out, tuple) and out[0] == "form":
+            _, label, value, where = out
+            if where == "right":
+                parts.append(f"<table style='margin:.5em 0'><tr><th>Username</th><td>{r.choice(users)}</td></tr>"
+                             f"<tr><th>{label}</th><td>{value}</td></tr><tr><th>Role</th><td>{r.choice(['admin', 'viewer', 'editor'])}</td></tr></table>")
+            else:
+                parts.append(f"<div style='margin:.6em 0'><div class='sub'>{label}</div><div class='code' style='padding:.3em .5em;display:inline-block'>{value}</div></div>")
+        elif isinstance(out, tuple) and out[0] == "table":
+            rows = "".join(f"<tr><td>{i + 1}</td><td>{r.choice(users)}</td><td>{v}</td><td>{r.choice(['admin', 'viewer', 'editor'])}</td></tr>"
+                           for i, v in enumerate(out[1]))
+            parts.append(f"<table style='margin:.5em 0'><tr><th>id</th><th>username</th><th>password</th><th>role</th></tr>{rows}</table>")
+        elif isinstance(out, tuple):   # PEM
+            parts.append(f"<pre class='hard'>{pem_html(m.sc, c['case'], 64)}</pre>")
+        else:
+            parts.append(f"<div class='code hard' style='margin:.4em 0;padding:.3em .5em'>{out}</div>")
+    return page("".join(parts), dark, SANS, size), round(size * 44) + 60
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", type=Path, required=True)
@@ -175,8 +210,11 @@ def main() -> None:
     pool = cases()
     manifest, n = [], 0
     with browser() as b:
-        for surface in ("term", "chat"):
+        for surface in ("term", "chat", "admin"):
+            # 관리 화면에는 배치 사례 전부와, 줄 사례는 여덟 개만(화면 수를 다른 종류의 절반쯤으로)
             mine = [c for c in pool if c["only"] in (None, surface)]
+            if surface == "admin":
+                mine = [c for c in pool if c["only"] == "admin"] + r.sample([c for c in pool if c["only"] is None], 8)
             for dark in (True, False):
                 for size in SIZES:
                     for _ in range(args.reps):
@@ -188,14 +226,15 @@ def main() -> None:
                             picked = order[at:at + PER_SCREEN]
                             narrow = surface == "term" and r.random() < 0.3
                             numbered = surface == "term" and r.random() < 0.3
-                            doc, width = term(m, picked, dark, size, narrow, numbered) if surface == "term" else chat(m, picked, dark, size)
+                            doc, width = (term(m, picked, dark, size, narrow, numbered) if surface == "term"
+                                          else chat(m, picked, dark, size) if surface == "chat" else admin(m, picked, dark, size))
                             img, boxes = shoot(b, doc, width, 1)
                             conds = [surface, f"size{size}", "dark" if dark else "light"] + (["narrow"] if narrow else []) + (["numbered"] if numbered else [])
                             name = f"{args.out.name}_{n:04d}"
                             n += 1
                             img.save(args.out / f"{name}.png")
                             ann = {"format": "pixelclean-annotation", "version": 1, "image": {"file": f"{name}.png", "width": img.width, "height": img.height},
-                                   "screen_kind": "chat" if surface == "chat" else "terminal", "conditions": conds, "annotator": "ai-generated", "split": "bench",
+                                   "screen_kind": {"term": "terminal", "chat": "chat", "admin": "admin"}[surface], "conditions": conds, "annotator": "ai-generated", "split": "bench",
                                    "boxes": [{"id": f"b{k}", "span_id": bx["span"], "type": bx["type"], "box": [round(v, 1) for v in bx["box"]], "text": bx["text"]}
                                              for k, bx in enumerate(boxes)]}
                             (args.out / f"{name}.json").write_text(json.dumps(ann, ensure_ascii=False), encoding="utf-8")
