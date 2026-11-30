@@ -18,6 +18,7 @@
 | --- | --- | --- | --- |
 | API 키·토큰 — 공급자 형식 | gitleaks 규칙 id 222개(`aws-access-token`, `github-pat` …), `provider-ocr`(OCR이 `_`를 공백·점으로) | `rules/gitleaks.py`·`gitleaks.toml`, `rules/__init__.py::find_provider_ocr` | `test_rulebook.py` "API 키·토큰", `test_stage0.py` |
 | API 키·토큰 — 키 이름 뒤의 값, `Bearer`, URL `?token=` | `struct-assign` `struct-label` `struct-space` `struct-header` `struct-url` `struct-flag` | `rules/structural.py::find_structural_candidates` | `test_rulebook.py`, `test_structural.py` |
+| API 키·토큰 — 해시처럼 생겨도 시크릿 키 이름 바로 뒤면 가린다 (마스킹 룰북 2절 단서) | 위 후보 + `reason="needs_review"` — `secret_key_name`, `_secret_key_slot`, `_bearer_slot` | `rules/structural.py`, `filter/__init__.py::stage2` | `test_rulebook.py`, `test_v311.py` |
 | 비밀번호 — `PW=값`, `-p 값`, `admin/값`, `비번 값`, SQL, .pgpass | `struct-assign` `struct-flag` `struct-pair` `struct-korean` `struct-sql` `struct-pgpass` `struct-repl` `struct-glued` | `rules/structural.py::find_structural_candidates` | `test_rulebook.py` "비밀번호", `test_structural.py`, `test_v39.py`, `test_v310.py` |
 | 비밀번호 — 라벨 옆·아래 칸, 표 열 | `layout-right` `layout-below` `layout-col` `layout-colx` `layout-pipe` `layout-sql` `layout-repl` | `rules/structural.py::find_layout_candidates` | `test_rulebook.py`, `test_layout.py` |
 | 비밀번호 D2 — 호스트 없는 약한 값 | 위 자리 규칙 + `_value_at(weak_pw=)`·`_weak_slot_value`·`literal_password_slot` | `rules/structural.py` | `test_rulebook.py` "비밀번호 D2", `test_policy.py` |
@@ -41,7 +42,7 @@
 | 코드 식 `token[:-1]` `n.lower()` `self.x` | `structural._codeish` | 〃 |
 | 해시 `sha256:` `sha512-` `h1:` 커밋 해시, UUID, k8s 파드명 | `rules/entropy.py::looks_like_hash_or_id`, 판별기 | 〃 |
 | 공유 링크 D4 — 회색 + 근거, 링크 속 토큰은 가림 | `share-link`, `reason="share_link"` — `rules.find_share_links`, `pipeline._apply_policy` | 〃 "안 가리는 것 D4", `test_policy.py` |
-| 혼자 있는 호스트명 | 후보 규칙 없음(엔트로피가 내도 판별기가 회색으로 내림) | 〃 |
+| 혼자 있는 호스트명 | 후보 규칙 없음(엔트로피가 내도 판별기가 회색으로 내림). 대화 줄에서도 비밀번호 모양으로 보지 않는다 — `structural._HOSTNAME` | 〃, `test_v311.py` |
 | 개인정보 — MVP에서는 끔 | `PIXELCLEAN_SCOPE`, `pipeline._apply_policy` · 규칙은 `rules/korean.py` | 〃 "개인정보 범위", `test_stage0.py` |
 | 판정 순서 (템플릿 → 코드 식 → D2 → D3 → 가림) | `filter/__init__.py::stage2`의 분기 순서 | `test_policy.py` |
 
@@ -58,5 +59,7 @@
 
 ## 룰북에 있는데 코드가 못 하는 것
 
-`tests/test_rulebook.py`가 전부 통과하므로 지금 판(v3.10 이후)에는 알려진 것이 없다. 배포 후보 v3.8.3은 "비밀번호 D2 — 약한 값 × 자리" 세 사례
+글자만 넣는 대조 테스트(`tests/test_rulebook.py`)는 v3.10부터 전부 통과한다. 그런데 같은 사례를 **렌더해 OCR에 통과시키면**(잡음 벤치마크) v3.10은
+룰북 문장 세 개를 못 지켰다 — 키 이름 뒤 hex, 대화 줄의 호스트명, 시각이 붙은 답 말풍선. v3.11에서 고쳤다(`tests/test_v311.py`).
+지금 판(v3.11.1)에 남은 것: 작은 글씨(9~11px)에서 OCR이 값을 틀리게 읽는 경우 — 규칙으로 고칠 수 없다. 배포 후보 v3.8.3은 "비밀번호 D2 — 약한 값 × 자리" 세 사례
 (`비번 1234`, `-padmin`, `admin / 8882`)를 못 가린다 — v3.9에서 고쳐졌다.

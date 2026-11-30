@@ -46,6 +46,7 @@
 .venv/Scripts/python -m pytest -q                              # 단위 테스트 (OCR·GPU 불필요)
 .venv/Scripts/python scripts/harness.py status                 # 하네스 상태: 동결·git 훅·이미 잰 봉인 세트 (docs/HARNESS.md)
 .venv/Scripts/python scripts/harness.py redteam --set R1 --dir redteam/R1/real   # 봉인(레드팀) 세트 1회 평가 — 동결판으로만, 같은 구성은 한 번만
+.venv/Scripts/python scripts/make_bench_rulebook.py --out evalset/bench_v1 --seed 31101   # 룰북 기준 잡음 벤치마크 생성(Edge 필요) → evalset으로 평가 → scripts/bench_report.py --dir … --dump … [--base …]
 .venv/Scripts/python -m pixelclean.eval.ablation --n 300 --noise 0.03   # 텍스트 레벨 ablation 표
 .venv/Scripts/python -m pixelclean.eval.e2e --n 50             # 렌더→OCR→탐지 E2E (Edge + RapidOCR 필요)
 .venv/Scripts/python -m pixelclean.data.synth.build --n 5000 --out data/synth_v1.jsonl
@@ -66,7 +67,11 @@ PIXELCLEAN_MSR_WINDOWS=<창 폴더> .venv/Scripts/python -m pixelclean.detect.fi
 `PIXELCLEAN_STAGE2_CROSS`(Stage 2 cross-encoder 디렉터리 — 켜면 진위 판별을 LightGBM 대신 이 모델이 한다. MSR test F1 0.914).
 `PIXELCLEAN_MSR_WINDOWS`(MSR 창 파일 폴더 — `python -m pixelclean.data.msr_windows`로 원본 CSV에서 생성. 저장소 밖, 값 출력 금지),
 `PIXELCLEAN_SCOPE`(mvp(기본) = 개발 시크릿만 낸다 | all = 개인정보 박스도. 합성 평가(ablation·e2e)는 코드에서 all을 쓴다),
-`PIXELCLEAN_OCR_THREADS`(OCR 추론 스레드, 기본 4 — 노트북 하이브리드 CPU에서 모든 코어보다 약 20% 빠름. 0 이하면 엔진 기본값).
+`PIXELCLEAN_OCR_THREADS`(OCR 추론 스레드, 기본 4 — 노트북 하이브리드 CPU에서 모든 코어보다 약 20% 빠름. 0 이하면 엔진 기본값),
+`PIXELCLEAN_OCR_TARGET_HEIGHT`(실험용: 글자 높이가 이 값이 되게 확대. 기본 0 = 20px 미만이면 2배 — 28·36은 효과 없었다, MODEL_CARD §3-8).
+
+**탐지 코드를 고칠 때**: [docs/RULEBOOK_TRACE.md](docs/RULEBOOK_TRACE.md)에서 그 수정이 지키게 할 룰북 행을 먼저 찾는다. 행이 없으면 코드가 아니라
+룰북 안건이다. `tests/test_rulebook.py`(룰북 대조)가 깨지면 룰북을 어긴 것이다. 무엇을 고칠지는 평가의 "미탐 단계"와 잡음 벤치마크로 정한다.
 
 ## 구조 (저장소 루트 = 이 폴더, Python 패키지 = `pixelclean/`, 프론트 = `frontend/`(담당자 신규 작성, 비어 있음), 평가셋 = `evalset/`(git 제외), 테스트 = `tests/`)
 
