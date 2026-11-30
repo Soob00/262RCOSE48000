@@ -16,8 +16,12 @@
 
 **가장 큰 빈 곳:** 실제 스크린샷으로 평가한 적이 한 번도 없다. 모든 수치가 합성 데이터다.
 
+> **2026-11-30 — 레드팀 평가(1회).** 동결판 v3.8.2, 실사용 340장·정답 523개: 주 KPI(OCR 무오류 기준 미탐) **5.6% — 목표 3% 미달**, 이미지 기준 9.4%
+> (R1 4.7% · R2 13.7%), 오탐 박스 2.4%. 약점: 제대로 읽은 비밀번호(R1), 줄바꿈된 접속 문자열·개인 키·API 키와 OCR 오독(R2). 이 340장은 다시 재지 않는다.
+> [REPORT_2026-11-30.md](REPORT_2026-11-30.md) · [MODEL_CARD.md](MODEL_CARD.md) §3-4.
+>
 > **2026-11-30 — 하네스.** 동결·봉인·1회 측정을 스크립트와 훅으로 강제한다: `scripts/harness.py`(status·check-freeze·redteam), git pre-commit
-> (`git config core.hooksPath scripts/githooks`), Claude Code 훅(`.claude/settings.json`), CI. 레드팀 세트는 아직 재지 않았다. [HARNESS.md](HARNESS.md).
+> (`git config core.hooksPath scripts/githooks`), Claude Code 훅(`.claude/settings.json`), CI. [HARNESS.md](HARNESS.md).
 >
 > **2026-11-14 — rules-v3.8.2 (레드팀 평가 동결판, 커밋 `bc99f0a`).** 레드팀 세트를 열기 전 코드 리뷰로 탐지 결함 5건을 고쳤다:
 > 공유 링크 속 공급자 토큰, 줄바꿈 꼬리(범위 mvp·민감도), D3가 작업 폴더 경로·키워드 없는 대화 후보까지 가리던 것. dev 253장·시크릿 없는
