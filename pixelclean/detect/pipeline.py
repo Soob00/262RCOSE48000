@@ -6,7 +6,8 @@ import re
 from typing import Callable, Optional, Sequence, Union
 
 from pixelclean.detect.filter import stage2
-from pixelclean.detect.rules import _CONN, _CONN_NO_AT, find_pem_across_blocks, find_share_links, stage0
+from pixelclean.detect.rules import (_CONN_NO_AT, _PEM_END, _pem_body_line, conn_search, find_pem_across_blocks,
+                                     find_share_links, stage0)
 from pixelclean.detect.rules.structural import (find_chat_answer_candidates, find_chat_lone_candidates,
                                                find_layout_candidates, find_neighbor_context_candidates,
                                                match_keyword)
@@ -18,7 +19,7 @@ Stage1Fn = Callable[[list[str], str], list[list[Span]]]
 
 # OCR이 ASCII 기호를 비슷한 유니코드로 읽는다(실화면 dev 실측: `-`→`–` 7회, `x`→`×`, `=`·따옴표→`“ ‘`). 정규식·키워드가
 # 전부 ASCII 기준이라 여기서 1글자 → 1글자로 되돌린다. 길이가 같아 스팬 오프셋·문자 박스는 그대로 유효하다.
-_OCR_CHARMAP = str.maketrans({"–": "-", "—": "-", "‐": "-", "‑": "-", "−": "-", "“": '"', "”": '"', "„": '"',
+_OCR_CHARMAP = str.maketrans({"–": "-", "—": "-", "‐": "-", "‑": "-", "−": "-", "¯": "-", "‾": "-", "ー": "-", "“": '"', "”": '"', "„": '"',
                               "‘": "'", "’": "'", "‚": "'", "×": "x", "：": ":", "＝": "=", "｜": "|", "，": ",",
                               "；": ";", "＠": "@", "／": "/",
                               # 개발용 글꼴의 빗금 0을 `Ø`로 읽는다(JWT `MDAwMHØ` — v2 dev browser_025). 입력란 옆 체크 아이콘
@@ -353,10 +354,11 @@ def continue_wrapped_lines(blocks: list[Block], spans: list[Span], preset: Prese
     # (b) 스킴이 윗줄 끝에 걸친 접속 문자열: 윗줄 끝 토큰 + 아랫줄들 앞 토큰을 이어 _CONN 재검사
     for k, (bi, ln, off) in enumerate(lines):
         # 줄 안에 스킴이 있으면 거기서부터(비밀번호·호스트 속 OCR 공백 `seoul@229*@ pro`, `Korea 462!l@…loca`), 없으면 끝 토큰
-        tail = re.search(r"(?<![A-Za-z0-9])[a-z0-9+]{3,}[:;]/{1,2}[^가-힣]*$|[^\s가-힣]+$", ln.text.rstrip(), re.I)
+        # 스킴 쌍점 뒤 OCR 공백(`postgres: //`)도 스킴이다 (v3.10)
+        tail = re.search(r"(?<![A-Za-z0-9])[a-z0-9+]{3,}(?:[:;]/{1,2}| ?[:;] //)[^가-힣]*$|[^\s가-힣]+$", ln.text.rstrip(), re.I)
         if not tail:
             continue
-        alone = _CONN.search(tail.group()) or _CONN_NO_AT.search(tail.group())
+        alone = conn_search(tail.group()) or _CONN_NO_AT.search(tail.group())
         if alone and alone.end() == len(tail.group()) and _COMPLETE_CONN.search(alone.group()):
             continue   # 이 줄에서 이미 끝난 접속 문자열 — 다음 줄을 호스트 꼬리로 붙이지 않는다
         # 스킴이 줄 끝에서 잘렸으면(`접속은 mysql:/|`) 윗줄이 꽉 차지 않아도 된다 — 채팅 앱은 URL을 '/'에서 끊는다
@@ -381,7 +383,7 @@ def continue_wrapped_lines(blocks: list[Block], spans: list[Span], preset: Prese
             continue
         t1 = tail.group()
         joined = t1 + "".join(blocks[lines[j][0]].text[a:b] for j, (a, b) in pieces)
-        m = _CONN.search(joined.replace("|", "/")) or _CONN_NO_AT.search(joined.replace("|", "/"))
+        m = conn_search(joined.replace("|", "/")) or _CONN_NO_AT.search(joined.replace("|", "/"))
         if not m or m.start() >= len(t1) or m.end() <= len(t1):
             continue
         if len(t1) > 0 and not re.search(r"[.:/@]", joined[len(t1):m.end()]) and not scheme_cut:

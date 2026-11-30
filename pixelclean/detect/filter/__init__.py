@@ -35,7 +35,8 @@ _HARD_PLACEHOLDER = re.compile(r"(?i:x{8,})|\*{6,}|•{4,}|^<[^<>]{2,40}>$|^\$\{
 
 
 # 비밀번호 자리는 마지막 '@'까지 — 비밀번호 속 '@'(`abrock:Admin@1071*@cache.svc`)에서 끊으면 'Admin'을 예시 값으로 봤다 (2026-10-28)
-_CONN_USERINFO = re.compile(r"://([^\s:/@]*)\s?:(\S*)@")
+# 쌍점 뒤 공백도 받는다 — OCR 공백 관용 꼴(`user: password@localhost`)이 예시값 판정을 비켜 가지 않게 (v3.10)
+_CONN_USERINFO = re.compile(r"://([^\s:/@]*)\s?:\s?(\S*)@")
 _PLACEHOLDER_PW = frozenset({"password", "passwd", "pass", "pwd", "secret", "changeme", "example", "test", "user", "admin",
                              "your_password", "yourpassword", "mypassword", "pw", "xxx", "***", "<password>", "[password]"})
 
@@ -49,6 +50,7 @@ _EXAMPLE_HOST = re.compile(r"localhost|127\.0\.0\.1|\[?::1\]?|(?:[\w\-]+\.)*exam
 def _placeholder_conn(cand: str) -> bool:
     """문서·예제의 접속 문자열 — 비밀번호 자리가 템플릿 표시(`<password>`·`${PW}`·`***`)면 호스트와 무관하게, 단어형 예시
     값(`password`·`admin`·`changeme`)이면 호스트가 로컬·예시일 때만 예시값(D2). `root:admin@prod-db.internal`은 가린다."""
+    cand = re.sub(r"[:;] //", "://", cand, count=1)   # 스킴 쌍점 뒤 OCR 공백 `postgres: //` (v3.10)
     m = _CONN_USERINFO.search(cand)
     if not m:
         # OCR이 '@'를 a·0으로 읽었다(`user:passwordalocalhost:5432`, 실화면 dev terminal_041) — 로컬 호스트 앞을 비밀번호로 본다
