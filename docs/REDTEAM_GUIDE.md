@@ -216,7 +216,7 @@ redteam/
   - 동결 뒤의 커밋은 `git diff bc99f0a HEAD -- pixelclean/detect pixelclean/blocks pixelclean/ocr models`가 비어 있어야 한다.
 - 세트마다 따로 돌린다. 내보낸 JSON에는 `split` 필드가 없으므로 `--split all`로 돌린다.
   ```
-  .venv/bin/python -m pixelclean.eval.evalset --dir redteam/R1/real --split all --dump out/r1_real.jsonl --ocr-cache out/r1_real_ko.json
+  .venv/bin/python scripts/harness.py redteam --set R1 --dir redteam/R1/real      # 동결판 확인 → 구조 검사 → 평가 → 장부 기록 (docs/HARNESS.md)
   ```
 - 실사용은 R1·R2 합산과 사람별로 보고하고, 공격은 실패 유형 목록으로 따로 보고한다.
 - `share_link`는 미탐 집계 대상이 아니다. 공유 링크를 가리면 평가기가 오탐 박스로 센다. 평가기는 "공유 링크(D4) 정답 N개 — 회색 표시 · 잘못 가림"과 화면당 "확인 필요(D3)" 박스 수를 같이 출력한다(v3.8.1).
