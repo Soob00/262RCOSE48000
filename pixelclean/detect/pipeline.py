@@ -6,7 +6,8 @@ import re
 from typing import Callable, Optional, Sequence, Union
 
 from pixelclean.detect.filter import stage2
-from pixelclean.detect.rules import _CONN, _CONN_NO_AT, find_pem_across_blocks, find_share_links, stage0
+from pixelclean.detect.rules import (_CONN_NO_AT, _PEM_END, _pem_body_line, conn_search, find_pem_across_blocks,
+                                     find_share_links, stage0)
 from pixelclean.detect.rules.structural import (find_chat_answer_candidates, find_chat_lone_candidates,
                                                find_layout_candidates, find_neighbor_context_candidates,
                                                match_keyword)
@@ -275,11 +276,29 @@ def _fragmentish(piece: str, rest: str) -> bool:
         and not _camel_words(letters)
 
 
+# 채팅 앱은 내가 보낸 말풍선의 마지막 줄 왼쪽(말풍선 밖)에 보낸 시각을 둔다. 조각 잇기가 그 시각과 줄바꿈 꼬리를 한 줄로 이으면
+# (`오후 3:47 5432/svc`) 줄이 시각의 x에서 시작해 윗줄과 왼쪽 끝이 어긋나고, 줄 머리 조각도 시각이 된다 → 줄바꿈을 볼 때는 시각을 뗀
+# 줄로 본다. 로그 줄(`12:30:05 INFO`, `10:42 deploy`)과 헷갈리지 않게 오전·오후 표시가 있는 시각만 (v3.10)
+_CHAT_TIME = re.compile(r"(?:오[전후]\s?\d{1,2}:\d{2}|\d{1,2}:\d{2}\s?[AaPp][Mm])\s+(?=\S)")
+
+
+def _strip_chat_time(bi: int, ln: TextLine, off: int) -> tuple[int, TextLine, int]:
+    from pixelclean.detect.rules.structural import _char_x
+    m = _CHAT_TIME.match(ln.text)
+    if not m:
+        return bi, ln, off
+    k = m.end()
+    x = _char_x(ln, k)
+    rest = TextLine(text=ln.text[k:], box=(x, ln.box[1], ln.box[0] + ln.box[2] - x, ln.box[3]),
+                    char_boxes=ln.char_boxes[k:] if ln.char_boxes else None, confidence=ln.confidence)
+    return bi, rest, off + k
+
+
 def continue_wrapped_lines(blocks: list[Block], spans: list[Span], preset: Preset = "balanced",
                            scope: Scope = "all") -> list[Span]:
     """preset: 이어 붙여 다시 판별할 때(c)도 호출자의 민감도를 쓴다. scope: mvp면 개인정보 스팬은 뒤에서 지워지므로 '덮임'이 아니다."""
     from pixelclean.detect.rules.structural import _char_x
-    lines = [(bi, ln, off) for bi, b in enumerate(blocks) for ln, off in zip(b.lines, b.line_offsets())]
+    lines = [_strip_chat_time(bi, ln, off) for bi, b in enumerate(blocks) for ln, off in zip(b.lines, b.line_offsets())]
     max_right: dict[int, float] = {}
     for bi, ln, _ in lines:
         max_right[bi] = max(max_right.get(bi, 0.0), ln.box[0] + ln.box[2])
@@ -328,6 +347,23 @@ def continue_wrapped_lines(blocks: list[Block], spans: list[Span], preset: Prese
                 return None   # dangling: 윗값이 이음표로 끝남(`pencil-garden-91-` ↵ `piano`) — 단어 모양 꼬리도 (v3.6)
         return off, off + (pos if split else end)
 
+    def pem_tail(j: int) -> tuple[int, int] | None:
+        """개인 키 본문 줄 바로 아래의 짧은 base64 조각 줄 — 좁은 화면에서 본문 한 줄이 `긴 줄 ↵ 짧은 꼬리`로 접힌 것.
+        head_piece는 한 글자(`+`)와 단어 모양(`wmfe`, `MKHR`)을 받지 않아 그 꼬리만 샜다. 키가 아직 안 끝났다는 증거로 꼬리 바로
+        아래에 본문 줄이나 END 줄이 있어야 한다 — 없으면 키 다음의 평범한 줄(`README`, `ok`)이다. 줄 번호(숫자뿐)는 아니다 (v3.10)"""
+        bi, ln, off = lines[j]
+        t = ln.text.strip()
+        if not re.fullmatch(r"[A-Za-z0-9+/]{1,15}={0,2}", t) or re.fullmatch(r"\d{1,4}", t):
+            return None
+        bottom = ln.box[1] + ln.box[3]
+        for _, l3, _ in lines:
+            gap = l3.box[1] - bottom
+            below = re.sub(r"^\d{1,4}\s+", "", l3.text)   # IDE 줄 번호
+            if l3 is not ln and -0.3 * l3.box[3] <= gap <= 1.2 * l3.box[3] and (_pem_body_line(below) or _PEM_END.search(below)):
+                a = off + len(ln.text) - len(ln.text.lstrip())
+                return a, off + len(ln.text.rstrip())
+        return None
+
     out = list(spans)
     # (a) 줄 끝에서 끝난 시크릿 → 다음 줄 앞 조각 (조각이 그 줄 전체면 계속)
     for sp in spans:
@@ -344,7 +380,7 @@ def continue_wrapped_lines(blocks: list[Block], spans: list[Span], preset: Prese
         dangling = blocks[sp.block].text[sp.end - 1:sp.end] in "-_.@/" and sp.end - sp.start >= 6
         for _ in range(_MAX_WRAP_LINES):
             j = None if k is None else _wrap_below(lines, k, max_right, screen, x_hang=x_hang, need_full=not dangling)
-            piece = None if j is None else head_piece(j, relax, hard(k, j), dangling)
+            piece = None if j is None else (sp.rule_id == "pem-block" and pem_tail(j)) or head_piece(j, relax, hard(k, j), dangling)
             if piece is None or covered(lines[j][0], *piece):
                 break
             out.append(sp.model_copy(update={"block": lines[j][0], "start": piece[0], "end": piece[1],
@@ -353,10 +389,11 @@ def continue_wrapped_lines(blocks: list[Block], spans: list[Span], preset: Prese
     # (b) 스킴이 윗줄 끝에 걸친 접속 문자열: 윗줄 끝 토큰 + 아랫줄들 앞 토큰을 이어 _CONN 재검사
     for k, (bi, ln, off) in enumerate(lines):
         # 줄 안에 스킴이 있으면 거기서부터(비밀번호·호스트 속 OCR 공백 `seoul@229*@ pro`, `Korea 462!l@…loca`), 없으면 끝 토큰
-        tail = re.search(r"(?<![A-Za-z0-9])[a-z0-9+]{3,}[:;]/{1,2}[^가-힣]*$|[^\s가-힣]+$", ln.text.rstrip(), re.I)
+        # 스킴 쌍점 뒤 OCR 공백(`postgres: //`)도 스킴이다 (v3.10)
+        tail = re.search(r"(?<![A-Za-z0-9])[a-z0-9+]{3,}(?:[:;]/{1,2}| ?[:;] //)[^가-힣]*$|[^\s가-힣]+$", ln.text.rstrip(), re.I)
         if not tail:
             continue
-        alone = _CONN.search(tail.group()) or _CONN_NO_AT.search(tail.group())
+        alone = conn_search(tail.group()) or _CONN_NO_AT.search(tail.group())
         if alone and alone.end() == len(tail.group()) and _COMPLETE_CONN.search(alone.group()):
             continue   # 이 줄에서 이미 끝난 접속 문자열 — 다음 줄을 호스트 꼬리로 붙이지 않는다
         # 스킴이 줄 끝에서 잘렸으면(`접속은 mysql:/|`) 윗줄이 꽉 차지 않아도 된다 — 채팅 앱은 URL을 '/'에서 끊는다
@@ -384,7 +421,7 @@ def continue_wrapped_lines(blocks: list[Block], spans: list[Span], preset: Prese
             continue
         t1 = tail.group()
         joined = t1 + "".join(blocks[lines[j][0]].text[a:b] for j, (a, b) in pieces)
-        m = _CONN.search(joined.replace("|", "/")) or _CONN_NO_AT.search(joined.replace("|", "/"))
+        m = conn_search(joined.replace("|", "/")) or _CONN_NO_AT.search(joined.replace("|", "/"))
         if not m or m.start() >= len(t1) or m.end() <= len(t1):
             continue
         if len(t1) > 0 and not re.search(r"[.:/@]", joined[len(t1):m.end()]) and not scheme_cut:
@@ -418,10 +455,14 @@ def _rejoin_wrapped(blocks, lines, max_right, screen, out, covered, preset: Pres
         text = ln.text.rstrip()
         if not text or text[-1] in "\"'`;,:)]}" or re.search(r"[가-힣]$", text):
             continue   # 괄호·구두점으로 끝난 줄은 코드·문장의 끝이다(`… = pwd)` ↵ `if …`)
+        # 키만 있는 줄(`client_secret=`) 아래로 값이 내려갔다: 말풍선이 `=` 뒤에서 줄을 바꾸면 윗줄은 짧다. 값 조각만 본 판별기는
+        # 키가 같은 줄에 없어 해시로 내린다 — 윗줄이 꽉 차지 않아도 이어서 한 줄로 다시 판별한다 (v3.10)
+        km = re.search(r"(?<![\w.\-])([A-Za-z_][\w.\-]*)=$", text)
+        key_only = bool(km and match_keyword(km.group(1)))
         chain = []   # (줄 인덱스, 이은 텍스트 안 시작, 조각 길이)
         joined, j = text, k
-        for _ in range(3):
-            j = _wrap_below(lines, j, max_right, screen)
+        for hop in range(3):
+            j = _wrap_below(lines, j, max_right, screen, need_full=not (key_only and hop == 0))
             if j is None:
                 break
             m = _WRAP_PIECE.match(lines[j][1].text)
@@ -452,7 +493,7 @@ def _rejoin_wrapped(blocks, lines, max_right, screen, out, covered, preset: Pres
                 # 아랫줄 안에서만 잡힌 값은 이음매를 넘는 키워드 덕분일 때만(`&pas` ↵ `sword=값`) — 아니면 아랫줄 혼자 판단할 일
                 wm = re.search(r"[A-Za-z_]+$", joined[:cut])
                 word = (wm.group() if wm else "") + (re.match(r"[A-Za-z_]*", joined[cut:]).group())
-                if not wm or not match_keyword(word):
+                if not key_only and (not wm or not match_keyword(word)):
                     continue
             part = l2.text[:max(0, min(sp.end, chain[0][1] + chain[0][2]) - cut)]
             digits_ok = re.match(r"\s?[가-힣]", l2.text[len(part):]) is not None   # `728 맞아?` (v3.6)

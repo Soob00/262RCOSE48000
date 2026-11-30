@@ -29,13 +29,15 @@ _PLACEHOLDER_PII = re.compile(
 #  - 비밀번호 전용 자리(flag·pair·pgpass·sql·korean·space)의 password: 판별기 학습 데이터에 이 자리가 거의 없어 해시로 뒤집었다.
 #    값이 비밀번호 모양일 때만 면제한다(무시크릿 텍스트에서 URL 경로가 면제로 통과하던 문제, 2026-10-25).
 _PW_SLOTS = ("struct-flag", "struct-pair", "struct-pgpass", "struct-sql", "struct-korean", "struct-space", "struct-url",
-             "struct-repl")   # REPL·콘솔 출력: 키워드 키를 읽은 식 다음 줄의 따옴표 값 (v3.3)
+             "struct-repl",   # REPL·콘솔 출력: 키워드 키를 읽은 식 다음 줄의 따옴표 값 (v3.3)
+             "struct-glued")  # 키 칸에 붙어 읽힌 값 `mailer_passwordPineDusk672_` — 판별기는 구분자 없는 키+값을 본 적이 없다 (v3.10)
 # 모양만으로 예시 값이 확실한 것: X·*·• 8개 이상 연속, <...>, ${...}, {{...}}, %VAR%
 _HARD_PLACEHOLDER = re.compile(r"(?i:x{8,})|\*{6,}|•{4,}|^<[^<>]{2,40}>$|^\$\{[^}]+\}$|^\{\{[^}]+\}\}$|^%[A-Za-z_]+%$")
 
 
 # 비밀번호 자리는 마지막 '@'까지 — 비밀번호 속 '@'(`abrock:Admin@1071*@cache.svc`)에서 끊으면 'Admin'을 예시 값으로 봤다 (2026-10-28)
-_CONN_USERINFO = re.compile(r"://([^\s:/@]*)\s?:(\S*)@")
+# 쌍점 뒤 공백도 받는다 — OCR 공백 관용 꼴(`user: password@localhost`)이 예시값 판정을 비켜 가지 않게 (v3.10)
+_CONN_USERINFO = re.compile(r"://([^\s:/@]*)\s?:\s?(\S*)@")
 _PLACEHOLDER_PW = frozenset({"password", "passwd", "pass", "pwd", "secret", "changeme", "example", "test", "user", "admin",
                              "your_password", "yourpassword", "mypassword", "pw", "xxx", "***", "<password>", "[password]"})
 
@@ -49,6 +51,7 @@ _EXAMPLE_HOST = re.compile(r"localhost|127\.0\.0\.1|\[?::1\]?|(?:[\w\-]+\.)*exam
 def _placeholder_conn(cand: str) -> bool:
     """문서·예제의 접속 문자열 — 비밀번호 자리가 템플릿 표시(`<password>`·`${PW}`·`***`)면 호스트와 무관하게, 단어형 예시
     값(`password`·`admin`·`changeme`)이면 호스트가 로컬·예시일 때만 예시값(D2). `root:admin@prod-db.internal`은 가린다."""
+    cand = re.sub(r"[:;] //", "://", cand, count=1)   # 스킴 쌍점 뒤 OCR 공백 `postgres: //` (v3.10)
     m = _CONN_USERINFO.search(cand)
     if not m:
         # OCR이 '@'를 a·0으로 읽었다(`user:passwordalocalhost:5432`, 실화면 dev terminal_041) — 로컬 호스트 앞을 비밀번호로 본다
