@@ -273,6 +273,28 @@ def _weak_pw_key(word: str) -> bool:
 # 나누는 방법이 지수로 늘어 `/`로 시작하는 긴 base64 값(`DB_PASSWORD=/AbC…+x`)에서 끝나지 않았다 — v3.8.2의 탐지가 멈추던 버그
 _PATH_VALUE = re.compile(r"(?:[A-Za-z]:[\\/]|~?/|\.{1,2}[\\/])(?:[\w.\-~]+[\\/])*[\w.\-~]*")
 
+# 사전 단어뿐인 비밀번호 — 숫자·기호가 없어도 비밀번호 전용 자리에서는 값으로 본다 (룰북 D2의 약한 단어 + 흔한 기본값)
+_COMMON_WEAK = frozenset({"admin", "root", "letmein", "changeit", "changeme", "welcome", "qwerty", "master", "guest", "toor",
+                          "administrator", "passw0rd", "iloveyou", "monkey", "dragon", "sunshine", "superman", "abc123"})
+_WEAK_NON = frozenset({"null", "none", "true", "false", "unknown", "default", "encrypted", "hashed", "disabled", "enabled",
+                       "password", "passwd", "secret", "token", "user", "username", "prompt", "stdin", "file", "auto"})
+
+
+def _weak_slot_value(v: str) -> bool:
+    """비밀번호 전용 자리(표의 비밀번호 열, 라벨 옆 칸, 로그인 명령의 -p, `계정 / 값`, 질문에 대한 답)에 온 값으로 받을 만한가.
+    숫자뿐(`3817`)·사전 단어(`letmein`)·짧은 값도 받는다 — 값 모양이 아니라 자리가 증거다(룰북 D2의 연장, v3.9).
+    값이 아닌 표시(null·hidden·${VAR}), 날짜·시각·버전·연도, 파일 이름·경로·코드 식은 뺀다."""
+    if not 4 <= len(v) <= 64 or re.search(r"\s", v) or _HANGUL.search(v):
+        return False
+    if (_PLACEHOLDER.match(v) and v.lower() != "changeme") or v.lower().strip("()[]<>") in _SCHEME_WORDS | _NON_VALUES | _WEAK_NON:
+        return False
+    if _FILENAME.fullmatch(v) or _PATH_VALUE.fullmatch(v) or "://" in v or v.startswith("--") or _codeish(v):
+        return False
+    if re.fullmatch(r"\d{1,4}([-/.:])\d{1,2}(?:\1\d{1,4})*\.?|\d+(?:\.\d+)+|(?:19|20)\d{2}|\d+(?:px|ms|mb|gb|kb|%)?", v, re.I) \
+            and not re.fullmatch(r"\d{4,}", v):
+        return False   # 날짜·시각·버전·IP·단위 붙은 수
+    return not re.fullmatch(r"(?:19|20)\d{2}", v)   # 연도
+
 
 def literal_password_slot(text: str, s: int, e: int) -> bool:
     """비밀번호 자리 값이 코드의 변수·식이 아니라 적어 둔 값(리터럴)인가 — 룰북 D2(약한 값 후보)·D3(판별기 구제)의 조건.
@@ -458,6 +480,19 @@ _LOGIN_CMD = re.compile(r"\b(?:login|mysql|mysqldump|mariadb|psql|mongo(?:sh)?|s
                         r"htpasswd|ldapsearch|sqlcmd|influx|clickhouse-client)\b", re.I)
 
 
+def _weak_token(text: str, pos: int, need_mark: bool) -> tuple[int, int] | None:
+    """pos에서 시작하는 토큰(따옴표는 벗긴다)이 약한 비밀번호 값이면 그 구간. need_mark: 자리가 덜 분명할 때 —
+    숫자·기호가 있거나 흔한 약한 단어여야 한다(`-p mydb`, `--password prompt`는 아니다)."""
+    m = re.match(r"([\"'`]?)([^\s\"'`]+)", text[pos:])
+    if not m:
+        return None
+    val = m.group(2).rstrip(",;")
+    if not _weak_slot_value(val) or (need_mark and not (re.search(r"\d|[!@#$%^&*]", val) or val.lower() in _COMMON_WEAK)):
+        return None
+    a = pos + m.start(2)
+    return a, a + len(val)
+
+
 def find_structural_candidates(text: str, block: int = 0) -> list[Span]:
     hits: list[Hit] = []
 
@@ -508,8 +543,17 @@ def find_structural_candidates(text: str, block: int = 0) -> list[Span]:
             pos += pm.end() if pm else 0
             pos += len(ko_text[pos:]) - len(ko_text[pos:].lstrip(" \t:="))
             v = _value_at(ko_text, pos, allow_space=typ == "password")
+            wm = re.match(r"[^\s\"'`“”‘’가-힣ㄱ-ㅎㅏ-ㅣ]{4,64}", ko_text[pos:]) if not v and typ == "password" and k != "암호" else None
+            wv = wm.group().rstrip(".,;") if wm else ""
+            if wv and wv[-1] in ")]}" and wv.count("([{"[")]}".index(wv[-1])]) == 0:
+                wv = wv[:-1]   # `(비번 3118)` — 짝 없는 닫는 괄호
             if v:
                 hits.append(Hit(back(v[0]), back(v[1]), typ, "korean"))
+            elif wv and _weak_slot_value(wv) and (re.search(r"\d|[!@#$%^&*]", wv) or wv.lower() in _COMMON_WEAK) \
+                    and not _KO_UNIT.match(ko_text[pos + len(wv):pos + len(wv) + 5]):
+                # v3.9: `비번 1234`, `비밀번호는 089613 입니다`, `PW 대신 비번 changeit` — 숫자뿐·사전 단어도 키워드 바로 뒤면 값이다.
+                # 단위가 붙은 수(`비밀번호 2024년`, `비밀번호 90일`)와 숫자·기호 없는 영어 단어(`비밀번호 reset 방법`)는 아니다
+                hits.append(Hit(back(pos), back(pos + len(wv)), typ, "korean"))
             elif typ == "password":
                 # 문장 안 키워드: 뒤 40자(줄 넘김 포함) 안의 뚜렷한 비밀번호 모양 토큰
                 window_end = min(len(ko_text), pos + 40)
@@ -551,10 +595,22 @@ def find_structural_candidates(text: str, block: int = 0) -> list[Span]:
                 if v and _pw_shape(text[v[0]:v[1]].replace(" ", "")):   # OCR 공백 `-p Dragon _657!!`
                     hits.append(Hit(v[0], v[1], "password", "flag"))
         if re.search(r"\bredis-cli\b", line):
-            for m in re.finditer(r"(?<!\S)-a\s+(?=\S)", line):
-                v = _value_at(text, off + m.end())
+            for m in re.finditer(r"(?<!\S)(?:-a|--pass)\s+(?=\S)", line):
+                v = _value_at(text, off + m.end()) or _weak_token(text, off + m.end(), need_mark=False)
                 if v:
                     hits.append(Hit(v[0], v[1], "password", "flag"))
+        # v3.9: 약한 값(`-padmin`, `-p 1234`, `--password=letmein`) — 값 모양 문턱(6자·두 종류 문자)에 걸려 빠지던 것.
+        # mysql 계열은 -p가 비밀번호(-P가 포트), sshpass -p는 항상 비밀번호. psql·ssh의 -p는 포트라 건드리지 않는다
+        if re.search(r"\b(?:mysql|mysqldump|mysqladmin|mariadb|sshpass)\b", line):
+            for m in re.finditer(r"(?<!\S)-p( ?)(?=[^\s\-])", line):
+                sshpass = bool(re.search(r"\bsshpass\b", line[:m.start()]))
+                v = _weak_token(text, off + m.end(), need_mark=bool(m.group(1)) and not sshpass)   # `-p mydb`는 DB 이름일 수 있다
+                if v:
+                    hits.append(Hit(v[0], v[1], "password", "flag"))
+        for m in re.finditer(r"(?<!\S)--(?:password|passwd|requirepass|masterauth)(=| +)(?=[^\s\-])", line):
+            v = _weak_token(text, off + m.end(), need_mark=m.group(1) != "=")
+            if v:
+                hits.append(Hit(v[0], v[1], "password", "flag"))
         for m in re.finditer(r"(?<!\S)(?:-[a-zA-Z]*u|--user)\s+[\w.\-@]{1,40}:(?=\S)", line):
             v = _value_at(text, off + m.end())
             if v and _pw_shape(text[v[0]:v[1]]):
@@ -605,9 +661,16 @@ def find_structural_candidates(text: str, block: int = 0) -> list[Span]:
                 and _pw_shape(text[v[0]:v[1]]) and not _codeish(text[v[0]:v[1]]):
             hits.append(Hit(v[0], v[1], "password", "pair"))
     users = "|".join(map(re.escape, _USERNAMES))
-    for m in re.finditer(rf"(?<![\w/.:@-])(?:{users})\s*/\s*(?=\S)", text, re.I):
+    for m in re.finditer(rf"(?<![A-Za-z0-9_/.:@-])(?:{users})\s*/\s*(?=\S)", text, re.I):   # 한글에 붙은 계정명도 (OCR이 공백을 지운다)
         v = _value_at(text, m.end())
         val = text[v[0]:v[1]] if v else ""
+        if not v:
+            # v3.9: `admin / 8882`, `root/changeit` — 숫자뿐(4~8자리)·흔한 약한 단어. 경로(`admin/1234/edit`)는 아니다
+            wv = _weak_token(text, m.end(), need_mark=True)
+            wval = text[wv[0]:wv[1]] if wv else ""
+            if wv and (re.fullmatch(r"\d{4,8}", wval) or wval.lower() in _COMMON_WEAK) and text[wv[1]:wv[1] + 1] not in ("/", ".", ":"):
+                hits.append(Hit(wv[0], wv[1], "password", "pair"))
+                continue
         # v3.2: 소문자+숫자(`admin/seoul422`)도 — 숫자 2개 이상·영문 3개 이상
         if not v:
             rv = re.match(r"[A-Za-z0-9]+(?=\s|$|[가-힣])", text[m.end():])
@@ -673,6 +736,7 @@ def find_structural_candidates(text: str, block: int = 0) -> list[Span]:
     return out
 
 
+_KO_UNIT = re.compile(r"\s?(?:자리|글자|자(?![가-힣])|년|월|일|회|개|번|분|초|시간|시(?![가-힣])|원|명|차|호|층|주|단계|%|퍼센트|이상|이하|미만|초과)")
 _SPACED_KO = tuple(" ".join(k) for k in ("비밀번호", "패스워드", "비번", "암호", "토큰", "계정"))
 
 
@@ -769,9 +833,32 @@ def label_type(text: str) -> str | None:
     return match_keyword(last) or (match_keyword("".join(words[-2:])) if len(words) >= 2 else None)
 
 
-def _first_value(ln, start: int = 0, loose: bool = False) -> tuple[int, int] | None:
+def _first_value(ln, start: int = 0, loose: bool = False, weak: str = "") -> tuple[int, int] | None:
     """줄의 start부터 첫 값 토큰 (앞 공백 건너뜀). 라벨 옆·아래 칸 값으로 받을 만한 모양일 때만.
-    loose: 비밀번호·시크릿 라벨 칸 — 숫자 없는 무작위 영문(`VfNEGNpxRUF`)도 받는다."""
+    loose: 비밀번호·시크릿 라벨 칸 — 숫자 없는 무작위 영문(`VfNEGNpxRUF`)도 받는다.
+    weak: 비밀번호 전용 칸이면 약한 값도 받는다(v3.9). "cell" = 그 값이 줄의 나머지 전부일 때만(라벨 옆·아래 칸),
+          "token" = 그 자리의 토큰 하나(표의 열 — OCR이 한 행의 칸들을 한 줄로 읽는다)."""
+    v = _first_value_strict(ln, start, loose)
+    if v or not weak:
+        return v
+    t = _pipe_norm(ln.text)
+    s = start + (len(t[start:]) - len(t[start:].lstrip()))
+    m = re.match(r"[=:]\s*", t[s:])
+    if m:
+        s += m.end()
+    tm = re.match(r"[^\s|]+", t[s:])
+    if not tm:
+        return None
+    val = tm.group().rstrip(",;")
+    if weak == "cell" and t[s + tm.end():].strip(" |"):
+        return None
+    # 글자뿐인 단어는 흔한 약한 비밀번호일 때만 — 표의 옆 칸 값(`team`, `ops`)이 열이 밀려 비밀번호 칸 아래에 올 수 있다
+    if not _weak_slot_value(val) or not (re.search(r"\d|[!@#$%^&*]", val) or val.lower() in _COMMON_WEAK):
+        return None
+    return s, s + len(val)
+
+
+def _first_value_strict(ln, start: int = 0, loose: bool = False) -> tuple[int, int] | None:
     t = _pipe_norm(ln.text)
     s = start + (len(t[start:]) - len(t[start:].lstrip()))
     m = re.match(r"[=:]\s*", t[s:])
@@ -823,9 +910,10 @@ def find_layout_candidates(blocks: Sequence) -> list[Span]:
                            if l2 is not ln and x + w - cw < l2.box[0] <= x + w + 40 * cw
                            and min(y + h, l2.box[1] + l2.box[3]) - max(y, l2.box[1]) > 0.5 * min(h, l2.box[3]))
             loose = typ in ("password", "api_key")
+            weak_cell = "cell" if typ == "password" and len(ln.text.split()) <= 2 else ""
             if right:
                 bj, l2, off2 = lines[right[0][1]]
-                v = _first_value(l2, loose=loose)
+                v = _first_value(l2, loose=loose, weak=weak_cell)
                 if v:
                     add(bj, off2, v, typ, "layout-right")
             # (b)(c) 아래 칸 · 같은 열의 아래 행들
@@ -837,7 +925,7 @@ def find_layout_candidates(blocks: Sequence) -> list[Span]:
                 h2 = l2.box[3]
                 if y2 - prev_bottom > 2.6 * max(h, h2) or label_type(l2.text):
                     break
-                v = _first_value(l2, loose=loose)
+                v = _first_value(l2, loose=loose, weak=weak_cell)
                 if v is None:
                     # OCR이 깨뜨린 첫 행(`$**N%ODyi jgR` — 기호가 섞이고 한글 없음) 하나는 건너뛰고 열을 계속 본다 (v2 dev browser_076)
                     if first and not skipped and loose and re.search(r"[!#$%^&*@]", l2.text) and not _HANGUL.search(l2.text):
@@ -867,7 +955,7 @@ def find_layout_candidates(blocks: Sequence) -> list[Span]:
                     if len(c2) <= col:
                         continue
                     a = sum(len(c) + 1 for c in c2[:col])
-                    v = _first_value(l2, a, loose=ctyp == "password")
+                    v = _first_value(l2, a, loose=ctyp == "password", weak="token" if ctyp == "password" else "")
                     if v and v[1] <= a + len(c2[col]):
                         add(bj, off2, v, ctyp, "layout-pipe")
         # (e) 머리글 줄 안의 키워드 단어 x 구간 → 아래 줄들(다른 블록 포함)의 같은 x 값.
@@ -892,6 +980,20 @@ def find_layout_candidates(blocks: Sequence) -> list[Span]:
             cw = _cw(ln)
             y, h = ln.box[1], ln.box[3]
             prev_bottom = y + h
+            # 다른 머리글 칸들의 x 구간 — 약한 값은 그 행이 표의 행일 때만 받는다(같은 높이에 다른 칸 아래 값이 하나 이상)
+            others = [(_char_x(ln, o.start()), _char_x(ln, o.end() - 1) + cw) for o in re.finditer(r"\S+", ln.text) if o.start() != wm.start()]
+
+            def table_row(l2) -> bool:
+                y2, h2 = l2.box[1], l2.box[3]
+                for _, l3, _ in lines:
+                    if min(y2 + h2, l3.box[1] + l3.box[3]) - max(y2, l3.box[1]) <= 0.5 * min(h2, l3.box[3]):
+                        continue
+                    for t3 in re.finditer(r"\S+", l3.text):
+                        x3 = _char_x(l3, t3.start())
+                        if any(a - 1.5 * cw <= x3 <= b for a, b in others):
+                            return True
+                return False
+
             for y2, j in sorted((l2.box[1], j) for j, (_, l2, _) in enumerate(lines) if l2.box[1] > y + 0.5 * h):
                 bj, l2, off2 = lines[j]
                 if y2 - prev_bottom > 2.6 * max(h, l2.box[3]):
@@ -899,6 +1001,8 @@ def find_layout_candidates(blocks: Sequence) -> list[Span]:
                 for tm in re.finditer(r"\S+", l2.text):
                     if x0 - 1.5 * cw <= _char_x(l2, tm.start()) <= x1:
                         v = _first_value(l2, tm.start())
+                        if not (v and v[0] == tm.start()) and wtyp == "password" and table_row(l2):
+                            v = _first_value(l2, tm.start(), weak="token")
                         if v and v[0] == tm.start():
                             add(bj, off2, v, wtyp, "layout-colx")
                         break

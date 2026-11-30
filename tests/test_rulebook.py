@@ -170,7 +170,7 @@ OK = {"mask": {"mask", "exact", "review"}, "exact": {"exact"}, "review": {"revie
 
 
 # 룰북 문장인데 지금 판이 못 지키는 사례 — 풀 문제의 번호(docs/PLAN_v3.12.md). 고치면 여기서 지운다(strict라서 통과하면 실패로 알려 준다)
-KNOWN_GAPS = {"약한 값 × 자리: 비번 1234": "P4", "약한 값 × 자리: -padmin": "P4", "약한 값 × 자리: admin / 8882": "P4"}
+KNOWN_GAPS: dict[str, str] = {}   # P4에서 세 사례(약한 값 × 자리)가 통과해 비었다
 PARAMS = [pytest.param(*c, id=f"{c[0]} | {c[1]}",
                        marks=[pytest.mark.xfail(strict=True, reason=f"풀 문제 {KNOWN_GAPS[c[1]]}")] if c[1] in KNOWN_GAPS else [])
           for c in CASES]

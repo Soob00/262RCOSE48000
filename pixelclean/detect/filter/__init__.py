@@ -116,11 +116,12 @@ def _bearer_slot(sp: Span, cand: str) -> bool:
 
 
 def _exempt_slot(sp: Span, cand: str) -> bool:
-    from pixelclean.detect.rules.structural import _pw_shape
+    from pixelclean.detect.rules.structural import _pw_shape, _weak_slot_value
     rid = sp.rule_id or ""
     if rid.startswith("layout-") or rid in ("ctx-neighbor", "ctx-chat", "ctx-answer"):
         return True
-    return rid in _PW_SLOTS and sp.type == "password" and _pw_shape(cand)
+    # v3.9: 비밀번호 전용 자리가 받은 약한 값(`비번 1234`, `-padmin`, `admin / 8882`)도 면제 — 모양으로는 판별기가 해시·예시로 내린다
+    return rid in _PW_SLOTS and sp.type == "password" and (_pw_shape(cand) or _weak_slot_value(cand.strip("\"'`")))
 
 
 @lru_cache(maxsize=2)
