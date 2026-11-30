@@ -10,7 +10,7 @@ from pixelclean.detect.rules.structural import find_structural_candidates
 from pixelclean.schema import Span
 
 # 후보 생성 규칙·줄바꿈 잇기·판별 보정의 버전. 응답·로그의 model_version 앞에 붙는다(판별기 가중치와 따로 바뀐다)
-RULES_VERSION = "rules-v3.10"
+RULES_VERSION = "rules-v3.11"
 
 # OCR은 "-----"를 "-"나 "—"로 줄여 읽는다. 대시 개수에 관대하게 잡는다.
 _DASH = r"[-–—_~]+"
@@ -58,7 +58,8 @@ _CONN_SPACED = re.compile(
 # 사용자명은 비어도 된다(`redis://:pw@cache`는 DB 스킴이라 위 _CONN, 여기서는 `https://:pw@host`)
 _CONN_URL = re.compile(
     r"(?<![A-Za-z0-9])(?:https?|s?ftps?|smb|cifs|ssh|svn|git|wss?|ldaps?|rsync|davs?)://"
-    r"[\w.\-%]{0,40}:[^\s/\"'<>]+@[A-Za-z0-9\[][^\s\"'<>@]*", re.I)
+    # 둘째 꼴: OCR이 `@` 옆에 공백을 넣었다(`https://deploy:값 @git`). 포트(`https://host:8080 @alice`)가 아니게 6자 이상·숫자뿐 아님 (v3.11)
+    r"[\w.\-%]{0,40}:(?:[^\s/\"'<>]+@|(?!\d+ ?@)[^\s/\"'<>]{6,} ?@ ?)[A-Za-z0-9\[][^\s\"'<>@]*", re.I)
 
 
 # 공급자 접두어 키에서 OCR이 구분자 `_`·`-`를 공백·점·엔대시로 읽은 경우(`sk_live Payj…`, `ghp.Ime5…`, `xoxb 6820…`).
@@ -137,8 +138,9 @@ _CONN_NO_SLASH = re.compile(
 
 
 def conn_search(text: str) -> re.Match | None:
-    """줄바꿈 잇기(pipeline)가 이어 붙인 줄을 다시 볼 때 쓰는 접속 문자열 검사 — 기본 꼴이 먼저, 없으면 OCR 공백 관용 꼴."""
-    return _CONN.search(text) or _CONN_SPACED.search(text)
+    """줄바꿈 잇기(pipeline)가 이어 붙인 줄을 다시 볼 때 쓰는 접속 문자열 검사 — 기본 꼴이 먼저, 없으면 OCR 공백 관용 꼴,
+    그다음 DB 밖 스킴의 자격증명 URL(`https://deploy:값@` ↵ `git.acme.io/…` — D1은 모든 스킴이다, v3.11)."""
+    return _CONN.search(text) or _CONN_SPACED.search(text) or _CONN_URL.search(text)
 
 
 def find_structural(text: str, block: int = 0) -> list[Span]:

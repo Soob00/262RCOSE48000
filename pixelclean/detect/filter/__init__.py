@@ -97,6 +97,25 @@ def _symbol_secret(sp: Span, cand: str) -> bool:
             and not _PLACEHOLDERISH.search(v) and not re.search(r"[\[({<]", v))
 
 
+def _secret_key_slot(key: re.Match | None, cand: str) -> bool:
+    """값이 분명한 시크릿 키 이름(`client_secret`, `X-Api-Key`, `JWT_SECRET`) 바로 뒤에 적힌 토큰인가: 16자 이상, 토큰 글자뿐, 숫자 포함.
+    `cache_key = <md5>`, `next_page_token: …`, `api_key_hash = …`는 키 이름에서 빠진다. 값이 식별자 모양이면(변수를 넘기는
+    `entity_mask2_token=entity_mask2_token` — 시크릿 없는 코드 2만 조각에서 나온 오탐 2건) 값이 아니다."""
+    from pixelclean.detect.rules.structural import secret_key_name
+    v = cand.strip("\"'`")
+    if re.fullmatch(r"[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+|[a-z]+(?:[A-Z][a-z0-9]+)+", v):
+        return False
+    return (key is not None and bool(key.group(1).split()) and secret_key_name(key.group(1).split()[-1])
+            and re.fullmatch(r"[A-Za-z0-9+/=_\-]{16,}", v) is not None and bool(re.search(r"\d", v)))
+
+
+def _bearer_slot(sp: Span, cand: str) -> bool:
+    """`Authorization: Bearer 값` 자리의 토큰 모양 값(16자 이상, 토큰 글자뿐, 문자 종류 둘 이상)."""
+    v = cand.strip("\"'`")
+    return (sp.rule_id == "struct-header" and re.fullmatch(r"[A-Za-z0-9+/=_\-.~]{16,}", v) is not None
+            and sum(bool(re.search(p, v)) for p in (r"[a-z]", r"[A-Z]", r"\d")) >= 2)
+
+
 def _exempt_slot(sp: Span, cand: str) -> bool:
     from pixelclean.detect.rules.structural import _pw_shape, _weak_slot_value
     rid = sp.rule_id or ""
@@ -222,7 +241,12 @@ def stage2(text: str, spans: list[Span], preset: str = "balanced", model_path: P
                 out.append(sp.model_copy(update={"type": "placeholder"}) if p > 0.8 else sp)
             continue
         from pixelclean.detect.rules.structural import _PATH_VALUE, _codeish, literal_password_slot
-        key = re.search(r"([A-Za-z_][\w .\-]{0,40}?)\s*[\"']?\s*(?::=|[:=])\s*[\"'`]*$", text[text.rfind("\n", 0, sp.start) + 1:sp.start])
+        line_start = text.rfind("\n", 0, sp.start) + 1
+        prefix = text[line_start:sp.start]
+        if line_start and not prefix.strip("\"'` \t"):
+            # 값이 줄 맨 앞이면 키는 윗줄 끝에 있다 — 말풍선이 `client_secret =` 뒤에서 줄을 바꾼다 (v3.11)
+            prefix = text[text.rfind("\n", 0, line_start - 1) + 1:line_start - 1] + " " + prefix
+        key = re.search(r"([A-Za-z_][\w .\-]{0,40}?)\s*[\"']?\s*(?::=|[:=])\s*[\"'`]*$", prefix)
         if key and re.search(r"(?i)example|sample|dummy|fake|mock", key.group(1)):
             # 키 이름이 예시임을 밝힌 값(`API_KEY_SAMPLE: …`, `example_key=…`) — 형식 규칙이 아닌 후보만 (v3.5)
             out.append(sp.model_copy(update={"type": "placeholder", "confidence": 0.9}))
@@ -231,8 +255,9 @@ def stage2(text: str, spans: list[Span], preset: str = "balanced", model_path: P
             # 셸 변수 PWD(작업 폴더)의 경로 값 — 판별기가 통과시켜도 비밀번호가 아니다. 다른 키(`DB_PASSWORD=/x9Kq`)는 건드리지 않는다 (v3.8.2)
             out.append(sp.model_copy(update={"type": "hash_or_id", "confidence": 0.9}))
             continue
-        if _codeish(cand.strip("\"'`")):
+        if _codeish(cand.strip("\"'`")) and not re.match(r"[\"'`]?eyJ[A-Za-z0-9_\-]{17,}\.", cand):
             # `token[:-1]`, `n.lower()`, `OAuthFlowClientCredentials` — 코드 식·식별자 (시크릿 없는 코드 5만 조각 오탐, 2026-10-27)
+            # 단, 줄바꿈에 잘린 JWT 머리(`eyJhbGci…VCJ9.eyJzd`)는 `이름9.속성` 꼴이라 코드 식으로 보였다 — `eyJ`로 시작하면 아니다 (v3.11)
             out.append(sp.model_copy(update={"type": "hash_or_id", "confidence": 0.9}))
             continue
         g, p, i = classify(text, sp.start, sp.end, model_path, sp.rule_id)
@@ -248,6 +273,14 @@ def stage2(text: str, spans: list[Span], preset: str = "balanced", model_path: P
             # 룰북 v3.8.1 D3: 비밀번호 자리 값을 판별기가 확률만 보고 예시값·해시로 내렸다 → 비밀번호로 남겨 가리고 확인 필요로 표시.
             # 판별기 주 학습 데이터(MSR)와 자리 증거가 어긋나는 곳이고, 틀렸을 때 비용이 비대칭이다(CLI mask에는 검수가 없다).
             # 적어 둔 값(리터럴)일 때만 — 코드의 `password = username`·`kwargs[`는 판별기 판정을 따른다
+            out.append(sp.model_copy(update={"confidence": round(max(g, 0.05), 4), "reason": "needs_review"}))
+        elif sp.type in ("api_key", "token") and ((i > p and (_secret_key_slot(key, cand) or _bearer_slot(sp, cand)))
+                                                   or (_bearer_slot(sp, cand) and cand.lstrip("\"'`").startswith("eyJ"))):
+            # 룰북 v3.8.1 2절 단서: 해시처럼 생겨도 시크릿 키 이름 바로 뒤에 있으면 가린다(`client_secret = 9f8e…`).
+            # 판별기는 값의 모양만으로 hex 40자를 해시로 내린다 — 잡음 벤치마크에서 `client_secret = <hex 40>`의 46%(11/24).
+            # `Authorization: Bearer 값`도 같은 자리다(룰북 토큰 행): OCR이 JWT의 점을 틀리면 형식 규칙이 빠지고 머리 조각만 남아 해시로 내려갔다.
+            # D3와 같은 방식으로 가리되 확인 필요로 표시한다. 예시값으로 본 것(p ≥ i)은 건드리지 않는다 — 단, Bearer 자리의 `eyJ…`는
+            # JWT의 머리 조각이다(base64로 쓴 `{"`). 모든 JWT가 같은 글자로 시작해 판별기가 예시값으로 보기도 한다 (v3.11)
             out.append(sp.model_copy(update={"confidence": round(max(g, 0.05), 4), "reason": "needs_review"}))
         elif p >= i:
             out.append(sp.model_copy(update={"type": "placeholder", "confidence": round(p, 4)}))
