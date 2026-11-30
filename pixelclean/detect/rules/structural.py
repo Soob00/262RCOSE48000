@@ -188,9 +188,16 @@ def _codeish(v: str) -> bool:
     return bool(re.fullmatch(r"[a-z]+(?:_[a-z]+)+|[a-z]+(?:[A-Z][a-z]+)+|[A-Z][a-z]+(?:[A-Z][a-z]+)+", v))
 
 
+# 호스트명 모양: 소문자·숫자·하이픈 라벨이 점으로 이어지고 글자뿐인 끝 라벨로 끝난다(`prod-db-01.internal`, `api.acme.io`).
+# 숫자와 기호가 있어 "뚜렷한 비밀번호 모양"을 통과했다 — 대화 줄(`배포 대상: prod-db-01.internal`)에서 호스트명이 가려졌다.
+# 룰북 5절: 혼자 있는 호스트명은 가리지 않는다 (v3.11, 잡음 벤치마크에서 24/24)
+_HOSTNAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*(?:\.[a-z0-9]+(?:-[a-z0-9]+)*)*\.[a-z]{2,}")
+
+
 def _strong_pw(v: str) -> bool:
     """뚜렷한 비밀번호 모양: 숫자 + (기호 또는 대소문자 혼합), 코드 식별자 아님. 키워드가 같은 블록에 없을 때 쓰는 엄격한 조건."""
-    if not _pw_shape(v) or _codeish(v) or v[-1] in ".,:" or re.fullmatch(r"[0-9a-fA-F]+(?:-[0-9a-fA-F]+)*-?", v):
+    if not _pw_shape(v) or _codeish(v) or v[-1] in ".,:" or re.fullmatch(r"[0-9a-fA-F]+(?:-[0-9a-fA-F]+)*-?", v) \
+            or _HOSTNAME.fullmatch(v.lstrip(":=")):   # OCR이 라벨 뒤 공백을 지우면 `대상:prod-db-01.internal`
         return False   # `psycopg2.`, 커밋·UUID 조각 `1f5e6684-1` (실화면 dev 오탐)
     has_d = any(c.isdigit() for c in v)
     has_s = bool(re.search(r"[^A-Za-z0-9]", v))
@@ -228,6 +235,24 @@ def _secretish(v: str) -> bool:
 
 
 _PW_KEYWORDS = frozenset(k for k, t in KEYWORDS.items() if t == "password")
+# 값이 해시처럼 생겨도 가릴 만큼 분명한 시크릿 키 이름(룰북 v3.8.1 2절 단서 `client_secret = 9f8e…`). 흔한 `key`(`cache_key`,
+# `primary_key`)·서명·CSRF·헤더 이름은 뺀다 — 그 뒤의 hex·base64는 대개 해시·식별자다
+_SECRET_KEY_NAMES = frozenset(k for k, t in KEYWORDS.items() if t in ("api_key", "token")) - {
+    "key", "auth", "authorization", "bearer", "jwt", "sig", "signature", "csrf", "csrftoken", "csrfmiddlewaretoken", "pat",
+    "dockerconfigjson", "idtoken"}
+_NOT_SECRET_NAME = re.compile(r"(?i)page|next|cursor|continu|sync|csrf|xsrf|state|nonce|hash|digest|checksum|public")
+
+
+def secret_key_name(word: str) -> bool:
+    """`client_secret`, `X-Api-Key`, `JWT_SECRET`, `accessToken` — 끝 조각(또는 끝 두 조각)이 시크릿 이름이다. OCR 혼동 문자는 접어서 본다.
+    `cache_key`, `next_page_token`, `api_key_hash`는 아니다."""
+    if _NOT_SECRET_NAME.search(word):
+        return False
+    forms = {_norm(word).translate(_CONFUSION)}
+    for parts in (_parts(word), [p for p in re.split(r"[_\-\s.]+", word.lower()) if p]):
+        parts = [p.translate(_CONFUSION) for p in parts]
+        forms |= {parts[-1], "".join(parts[-2:])} if parts else set()
+    return bool(forms & _SECRET_KEY_NAMES)
 
 
 def _weak_pw_key(word: str) -> bool:
