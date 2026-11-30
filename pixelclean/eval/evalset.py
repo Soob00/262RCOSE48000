@@ -34,7 +34,8 @@ from pixelclean.detect.pipeline import default_scope, detect, normalize_ocr_text
 from pixelclean.eval.attrib import LABELS, STAGES, attribute, trace
 from pixelclean.eval.metrics import OVERLAP, box_coverage, box_iou, masked_area, percentile, substring_edit_distance, wilson
 from pixelclean.ocr.engine import load_engine, run_ocr
-from pixelclean.schema import SECRET_TYPES, TextLine
+from pixelclean.ocr.preprocess import target_height
+from pixelclean.schema import AUX_TYPES, SECRET_TYPES, TextLine
 
 CACHE_FORMAT = "pixelclean-ocr-cache"
 
@@ -77,6 +78,7 @@ def load_cache(path: Path, want: dict) -> tuple[dict, dict[str, list[TextLine]]]
     if doc.get("format") != CACHE_FORMAT:
         raise SystemExit(f"{path}: OCR 캐시 형식이 아니다")
     meta = doc["meta"]
+    meta.setdefault("target_height", "0")   # 이 칸이 생기기 전의 캐시는 옛 확대 규칙(20px 미만이면 2배)으로 만든 것이다
     diff = {k: (meta.get(k), v) for k, v in want.items() if meta.get(k) != v}
     if diff:
         raise SystemExit(f"{path}: 다른 OCR 설정으로 만든 캐시다 (캐시, 요청) {diff} — 설정마다 캐시 파일을 따로 쓴다")
@@ -130,7 +132,7 @@ def main() -> None:
     modes = args.modes.split(",")
     full = modes[-1]   # OCR 기준 미탐·지연은 마지막 모드(보통 full = 제품 경로)로 낸다
     want = {"rec_lang": args.rec_lang or "default", "ocr": os.environ.get("PIXELCLEAN_OCR", "auto"),
-            "det_limit": os.environ.get("PIXELCLEAN_DET_LIMIT", "0")}
+            "det_limit": os.environ.get("PIXELCLEAN_DET_LIMIT", "0"), "target_height": f"{target_height():g}"}
     meta, cache = dict(want), {}
     if args.ocr_cache:
         _refuse_tracked(args.ocr_cache)
@@ -150,6 +152,7 @@ def main() -> None:
     ocr_n = ocr_found = ocr_exact = ocr_dist = ocr_len = miss_read = 0
     ocr_ms = []
     stage_n, stage_read = Counter(), Counter()   # 미탐 단계 분해(full 모드) · 그중 OCR 무오류 값
+    decoy_n, decoy_hit = 0, Counter()   # 가리면 안 된다고 라벨한 값(placeholder·hash_or_id 박스) · 그중 가린 것
     digest = hashlib.sha256()
     if args.dump:
         args.dump.parent.mkdir(parents=True, exist_ok=True)
@@ -206,6 +209,11 @@ def main() -> None:
                     ocr_dist += min(r[2], r[3])
                     ocr_len += r[3]
             links = [tuple(b["box"]) for b in ann["boxes"] if b["type"] == "share_link"]   # D4 정답(라벨 전용 타입)
+            decoys = defaultdict(list)   # 함정 값: 예시값·해시라고 라벨한 박스 — 가리면 오탐이다
+            for b in ann["boxes"]:
+                if b["type"] in AUX_TYPES:
+                    decoys[b["span_id"]].append(tuple(b["box"]))
+            decoy_n += len(decoys)
             link_n += len(links)
             all_gold = [tuple(b["box"]) for bs in spans.values() for b in bs]
             row = {"file": file, "kind": kind, "conditions": ann.get("conditions", []), "modes": {},
@@ -246,8 +254,11 @@ def main() -> None:
                 excess[m].append(e)
                 if not spans:
                     neg_boxes[m] += len(rects)
+                hit = [sid for sid, bs in decoys.items() if any(box_coverage(g, rects) >= 0.5 for g in bs)]
+                decoy_hit[m] += len(hit)
                 row["modes"][m] = {"missed": missed, "pred": len(rects), "fp": n_fp, "needs_review": n_review,
-                                   "masked_area": round(a, 5), "excess_area": round(e, 5), **({"stages": stages} if stages else {})}
+                                   "masked_area": round(a, 5), "excess_area": round(e, 5), **({"stages": stages} if stages else {}),
+                                   **({"decoy_masked": hit} if hit else {})}
             if dump:
                 dump.write(json.dumps(row, ensure_ascii=False) + "\n")
     finally:   # 중간에 죽어도 그때까지의 OCR 결과와 덤프는 남긴다
@@ -274,13 +285,16 @@ def main() -> None:
                    "excess_area": float(np.mean(excess[m])) if excess[m] else 0.0,
                    "needs_review_per_image": review_n[m] / max(1, n_img),
                    "detect_ms_p50": percentile(det_ms[m], 0.5), "detect_ms_p90": percentile(det_ms[m], 0.9),
-                   "share_link_gray": link_gray[m], "share_link_masked": link_masked[m], "share_link_gold": link_n}
+                   "share_link_gray": link_gray[m], "share_link_masked": link_masked[m], "share_link_gold": link_n,
+                   "decoys": decoy_n, "decoys_masked": decoy_hit[m]}
         cells = [m, f"{rows[m]['miss_rate']:.1%} ({lo:.1%}–{hi:.1%})", f"{rows[m]['zero_leak']:.1%}",
                  f"{rows[m]['fp_box_rate']:.1%}", str(neg_boxes[m]),
                  f"{rows[m]['masked_area']:.2%} · {rows[m]['excess_area']:.2%}"]
         cells += [f"{miss[m][t]}/{gold_n[t]}" for t in types] + [f"{miss_kind[m][k]}/{kind_n[k]}" for k in kinds]
         print("| " + " | ".join(cells) + " |")
     print(f"\nscope={args.scope} · 확인 필요(D3) 박스/화면: " + ", ".join(f"{m} {review_n[m] / max(1, n_img):.2f}" for m in modes))
+    if decoy_n:
+        print(f"가리면 안 되는 값(예시값·해시 라벨) {decoy_n}개 중 가린 것: " + ", ".join(f"{m} {decoy_hit[m]}" for m in modes))
     if link_n:
         print(f"공유 링크(D4) 정답 {link_n}개 — 회색 표시: " + ", ".join(f"{m} {link_gray[m]}" for m in modes)
               + " · 잘못 가림: " + ", ".join(f"{m} {link_masked[m]}" for m in modes))
