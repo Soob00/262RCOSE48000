@@ -18,7 +18,7 @@ Stage1Fn = Callable[[list[str], str], list[list[Span]]]
 
 # OCR이 ASCII 기호를 비슷한 유니코드로 읽는다(실화면 dev 실측: `-`→`–` 7회, `x`→`×`, `=`·따옴표→`“ ‘`). 정규식·키워드가
 # 전부 ASCII 기준이라 여기서 1글자 → 1글자로 되돌린다. 길이가 같아 스팬 오프셋·문자 박스는 그대로 유효하다.
-_OCR_CHARMAP = str.maketrans({"–": "-", "—": "-", "‐": "-", "‑": "-", "−": "-", "“": '"', "”": '"', "„": '"',
+_OCR_CHARMAP = str.maketrans({"–": "-", "—": "-", "‐": "-", "‑": "-", "−": "-", "¯": "-", "‾": "-", "ー": "-", "“": '"', "”": '"', "„": '"',
                               "‘": "'", "’": "'", "‚": "'", "×": "x", "：": ":", "＝": "=", "｜": "|", "，": ",",
                               "；": ";", "＠": "@", "／": "/",
                               # 개발용 글꼴의 빗금 0을 `Ø`로 읽는다(JWT `MDAwMHØ` — v2 dev browser_025). 입력란 옆 체크 아이콘
@@ -362,8 +362,11 @@ def continue_wrapped_lines(blocks: list[Block], spans: list[Span], preset: Prese
         # 스킴이 줄 끝에서 잘렸으면(`접속은 mysql:/|`) 윗줄이 꽉 차지 않아도 된다 — 채팅 앱은 URL을 '/'에서 끊는다
         scheme_cut = bool(re.search(r"[a-z0-9+]{3,}[:;][/|l]{0,2}$", tail.group(), re.I))
         pieces, j = [], k
-        for _ in range(2):
-            j = _wrap_below(lines, j, max_right, screen, need_full=not scheme_cut)
+        for _ in range(3):
+            # 말풍선은 URL을 `-`·`.`에서 끊고 오른쪽을 비워 둔다(`…eagle-north-` ↵ `seven-19@app-prod.c….ap-northeast-` ↵ `2.rds…:27017/prod`).
+            # 지금까지 이은 끝이 이음표·점이면 호스트가 아직 안 끝난 것이므로 윗줄이 꽉 차지 않아도 잇는다 (v3.9)
+            so_far = lines[pieces[-1][0]][1].text[:pieces[-1][1][1] - lines[pieces[-1][0]][2]] if pieces else tail.group()
+            j = _wrap_below(lines, j, max_right, screen, need_full=not (scheme_cut or so_far.rstrip()[-1:] in ("-", ".")))
             piece = None if j is None else head_piece(j)
             if j is not None and re.match(r"[A-Za-z_][\w.\-]*\s*[:=](?:\s|$)", lines[j][1].text):
                 break   # 다음 줄이 `gitlabToken: …` 같은 새 키 — 호스트·포트 꼬리가 아니다 (v3.5)
@@ -426,7 +429,11 @@ def _rejoin_wrapped(blocks, lines, max_right, screen, out, covered, preset: Pres
                 break
             head = m.group()
             # 다음 줄이 새 문장(`REGION=…`)이면 잇지 않는다 — 단, 윗줄 끝이 쿼리·옵션 구분자 뒤 잘린 키(`&pas`)면 키의 나머지다
-            if re.match(r"[A-Za-z_][\w.\-]*\s*[=:]", head) and not re.search(r"[?&;][A-Za-z_]*$", joined):
+            split_kw = re.search(r"[A-Za-z_]+$", joined)
+            head_kw = re.match(r"[A-Za-z_]*", head).group()
+            # 윗줄 끝과 아랫줄 머리를 이어야 키워드가 되면(`…=passw` ↵ `ord=값`) 키의 나머지다 — 아랫줄 머리만으로는 키워드가 아닐 때만 (v3.9)
+            seam_kw = bool(split_kw and head_kw and not match_keyword(head_kw) and match_keyword(split_kw.group() + head_kw))
+            if re.match(r"[A-Za-z_][\w.\-]*\s*[=:]", head) and not re.search(r"[?&;][A-Za-z_]*$", joined) and not seam_kw:
                 break
             chain.append((j, len(joined), len(head)))
             joined += head

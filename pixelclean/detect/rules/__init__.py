@@ -10,7 +10,7 @@ from pixelclean.detect.rules.structural import find_structural_candidates
 from pixelclean.schema import Span
 
 # 후보 생성 규칙·줄바꿈 잇기·판별 보정의 버전. 응답·로그의 model_version 앞에 붙는다(판별기 가중치와 따로 바뀐다)
-RULES_VERSION = "rules-v3.8.2"
+RULES_VERSION = "rules-v3.9"
 
 # OCR은 "-----"를 "-"나 "—"로 줄여 읽는다. 대시 개수에 관대하게 잡는다.
 _DASH = r"[-–—_~]+"
@@ -24,6 +24,8 @@ _PEM = re.compile(rf"{_PEM_BEGIN.pattern}.*?(?:{_PEM_END.pattern}|\Z)", re.S)
 _CONN = re.compile(
     r"(?<![A-Za-z0-9])(?:p[o0]stgres(?:q[l1I]?)?|p[o0]stgre|mysq[l1I]?|mariadb|m[o0]ng[o0]db(?:\+ ?s ?rv)?|redis{1,2}|redi[s5]{1,2}|"
     r"am[qg]p[s5]?|m[s5]{2}q[l1I]|[s5]q[l1I]server|jdbc:[a-z0-9]+)"
+    # SQLAlchemy식 드라이버 접미사 `postgresql+psycopg2://`, `mysql+pymysql://` (v3.9 — 개발용 화면 6/6 미탐)
+    r"(?:\+ ?[a-z][a-z0-9]{1,11})?"
     # 사용자명 뒤 OCR 공백(`skinnerpeter :Master…`), 비밀번호 속 공백 뒤 숫자 조각(`Korea 462!l@…`)도 허용 (2026-10-28)
     # 비밀번호 속 '@'(`seoul@229*@prod-db…`): 비밀번호 칸은 '@'까지 먹고 되돌아가 마지막 '@'에서 호스트를 시작한다
     # 사용자명은 비어도 된다: `redis://:비밀번호@cache:6379` (룰북 v3.8.1 D1)
@@ -100,13 +102,13 @@ def _pem_body(text: str, m: re.Match) -> tuple[int, int]:
 # 실패한다. 사용자명:… 뒤에 점 있는 호스트와 포트가 이어지는 구조를 요구한다(`redis://host:6379`, `postgres://db.internal:5432`는 안 걸린다).
 _CONN_NO_AT = re.compile(
     r"(?<![A-Za-z0-9])(?:p[o0]stgres(?:q[l1I]?)?|mysq[l1I]?|mariadb|m[o0]ng[o0]db(?:\+ ?s ?rv)?|redis{1,2}|amqp[s5]?|mssql)"
-    r"[:;]/{1,2}[^\s:;/@\"']+[:;][^\s/@\"':]{3,}?(?: [^\s/@\"':]{1,10}?){0,2}"   # OCR 공백 2개까지(`gksrmf_929 !! Q10.0.3.17`)
+    r"(?:\+ ?[a-z][a-z0-9]{1,11})?[:;]/{1,2}[^\s:;/@\"']+[:;][^\s/@\"':]{3,}?(?: [^\s/@\"':]{1,10}?){0,2}"   # OCR 공백 2개까지(`gksrmf_929 !! Q10.0.3.17`)
     r"\.(?:[A-Za-z][\w.\-]*|\d{1,3}(?:\.\d{1,3}){1,2}):\d{2,5}(?:/[\w.\-]*)?", re.I)   # IP 호스트·비밀번호 속 OCR 공백 1개
 # 같은 경우인데 호스트에 점이 없다(compose 서비스명 `postgres://postgres:postgres0db:5432/app`, 룰북 D2 — 렌더 확인 2026-11-06).
 # `사용자:X:포트`는 '@'가 없으면 URL 문법에 없는 꼴이라 X가 비밀번호+호스트다. X는 글자로 끝나야 한다(`h1:27017,h2:27017`은 숫자)
 _CONN_NO_AT_BARE = re.compile(
     r"(?<![A-Za-z0-9])(?:p[o0]stgres(?:q[l1I]?)?|mysq[l1I]?|mariadb|m[o0]ng[o0]db(?:\+ ?s ?rv)?|redis{1,2}|amqp[s5]?|mssql)"
-    r"[:;]/{1,2}[^\s:;/@\"']+[:;][^\s/@\"':,]{3,}(?<=[A-Za-z]):\d{2,5}(?:/[\w.\-]*)?", re.I)
+    r"(?:\+ ?[a-z][a-z0-9]{1,11})?[:;]/{1,2}[^\s:;/@\"']+[:;][^\s/@\"':,]{3,}(?<=[A-Za-z]):\d{2,5}(?:/[\w.\-]*)?", re.I)
 
 
 def find_structural(text: str, block: int = 0) -> list[Span]:
@@ -152,8 +154,15 @@ def find_pem_across_blocks(texts: list[str]) -> list[Span]:
         # 본문처럼 생긴 줄만 가린다. 읽기 순서로 BEGIN과 END 사이에 끼어든 사이드바(파일 이름)·줄 번호 칸을 통째로
         # 가리던 문제(실화면 dev ide_033: `server.key`·`.gitignore`·`Dockerfile`·`1`이 개인 키로 가려짐)
         pos = 0
-        for line in text[:stop].split("\n"):
-            if _pem_body_line(line):
+        rows = text[:stop].split("\n")
+        body = [_pem_body_line(line) for line in rows]
+        for k, line in enumerate(rows):
+            # 줄바꿈으로 남은 짧은 꼬리(`==`, `x+tgjQwJ`): 패딩(`=`)으로 끝나거나 본문 줄 사이에 끼어 있을 때만 — 16자 미만이라
+            # 본문 줄 조건을 못 넘어 그 줄만 보였다 (v3.9, 개발용 화면의 좁은 말풍선 PEM)
+            t = line.strip()
+            tail = (not body[k] and 2 <= len(t) < 16 and re.fullmatch(r"[A-Za-z0-9+/]*={0,2}", t) is not None
+                    and (t.endswith("=") or (k > 0 and body[k - 1] and (k + 1 == len(rows) or body[k + 1]))))
+            if body[k] or tail:
                 a = pos + len(line) - len(line.lstrip())
                 spans.append(Span(block=i, start=a, end=pos + len(line.rstrip()), type="private_key", confidence=0.9,
                                   source="rule", rule_id="pem-block"))
