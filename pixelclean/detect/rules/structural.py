@@ -806,6 +806,10 @@ def _cw(ln) -> float:
 
 
 # 라벨로 받지 않는 일반 머리글 단어 — 'Key'·'Value' 열 머리글
+# 머리글 줄이 아니라 문장·버튼 줄에 나오는 말
+_HEADER_STOP = frozenset({"the", "your", "a", "an", "to", "is", "are", "for", "and", "or", "of", "in", "on", "with", "reset", "enter",
+                          "change", "forgot", "new", "old", "confirm", "current", "please", "now", "here", "sign", "show", "hide",
+                          "set", "use", "this", "that", "must", "not", "no", "be", "if", "when", "click", "save", "update", "from"})
 _GENERIC_LABEL = frozenset({"key", "keys", "value", "auth", "sig", "signature", "credential", "credentials", "csrf"})
 
 
@@ -969,6 +973,10 @@ def find_layout_candidates(blocks: Sequence) -> list[Span]:
         if not table_header and 3 <= len(words) <= 8 and all(len(w) <= 8 for w in words) \
                 and not re.search(r"[=:;,.!?(){}\[\]]", ln.text) and sum(bool(_HANGUL.search(w)) for w in words) >= len(words) - 1:
             table_header = True   # OCR이 칸 사이를 공백 하나로 읽은 한글 머리글 줄 `서버 용도 아이디 비밀번호` (v3.6)
+        if not table_header and 3 <= len(words) <= 8 and all(re.fullmatch(r"[A-Za-z][A-Za-z_]{0,15}", w) for w in words) \
+                and not any(w.lower() in _HEADER_STOP for w in words) \
+                and (ln.text == ln.text.lower() or all(w[0].isupper() for w in words)):
+            table_header = True   # 영문 열 이름 줄 `id username password api_token` — DB 관리 화면·노트북 표 (v3.9)
         for wm in (re.finditer(r"[A-Za-z][A-Za-z_\-]{2,}|[가-힣]{2,}", ln.text) if table_header else ()):
             wtyp = label_type(wm.group())
             if not wtyp or (wm.start() == len(ln.text) - len(ln.text.lstrip()) and wm.end() >= len(ln.text.rstrip(" :*"))):
