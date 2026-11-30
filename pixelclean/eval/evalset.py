@@ -27,7 +27,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from pixelclean.blocks.backmap import spans_to_boxes
+from pixelclean.blocks.backmap import span_to_boxes, spans_to_boxes
 from pixelclean.blocks.merge import merge_lines
 from pixelclean.detect.filter import model_version
 from pixelclean.detect.pipeline import default_scope, detect, normalize_ocr_text
@@ -153,6 +153,7 @@ def main() -> None:
     ocr_ms = []
     stage_n, stage_read = Counter(), Counter()   # 미탐 단계 분해(full 모드) · 그중 OCR 무오류 값
     decoy_n, decoy_hit = 0, Counter()   # 가리면 안 된다고 라벨한 값(placeholder·hash_or_id 박스) · 그중 가린 것
+    fp_rule = Counter()   # 오탐 박스를 낸 규칙(마지막 모드) — 글자는 남기지 않는다
     digest = hashlib.sha256()
     if args.dump:
         args.dump.parent.mkdir(parents=True, exist_ok=True)
@@ -247,6 +248,10 @@ def main() -> None:
                             stage_read[stage] += bool(key in read and read[key][1])
                 zero_leak[m] += not missed
                 n_fp = sum(all(box_iou(p, g) == 0 for g in all_gold) for p in rects)
+                fp_rules = [f"{sp.type}/{sp.rule_id or '?'}" for sp in found for bx in span_to_boxes(blocks[sp.block], sp, size)
+                            if bx.masked_by_default and all(box_iou(bx.box, g) == 0 for g in all_gold)]
+                if m == full:
+                    fp_rule.update(fp_rules)
                 pred_n[m] += len(rects)
                 fp_n[m] += n_fp
                 a, e = masked_area(size, rects, all_gold)
@@ -258,7 +263,7 @@ def main() -> None:
                 decoy_hit[m] += len(hit)
                 row["modes"][m] = {"missed": missed, "pred": len(rects), "fp": n_fp, "needs_review": n_review,
                                    "masked_area": round(a, 5), "excess_area": round(e, 5), **({"stages": stages} if stages else {}),
-                                   **({"decoy_masked": hit} if hit else {})}
+                                   **({"decoy_masked": hit} if hit else {}), **({"fp_rules": fp_rules} if fp_rules else {})}
             if dump:
                 dump.write(json.dumps(row, ensure_ascii=False) + "\n")
     finally:   # 중간에 죽어도 그때까지의 OCR 결과와 덤프는 남긴다
@@ -293,6 +298,8 @@ def main() -> None:
         cells += [f"{miss[m][t]}/{gold_n[t]}" for t in types] + [f"{miss_kind[m][k]}/{kind_n[k]}" for k in kinds]
         print("| " + " | ".join(cells) + " |")
     print(f"\nscope={args.scope} · 확인 필요(D3) 박스/화면: " + ", ".join(f"{m} {review_n[m] / max(1, n_img):.2f}" for m in modes))
+    if fp_rule:
+        print(f"오탐 박스의 규칙({full}): " + " · ".join(f"{k} {v}" for k, v in fp_rule.most_common(12)))
     if decoy_n:
         print(f"가리면 안 되는 값(예시값·해시 라벨) {decoy_n}개 중 가린 것: " + ", ".join(f"{m} {decoy_hit[m]}" for m in modes))
     if link_n:
