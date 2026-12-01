@@ -128,8 +128,10 @@ def match_keyword(word: str) -> str | None:
     parts = _parts(word)
     if len(parts) >= 2:
         for tail in ("".join(parts[-2:]), parts[-1]):
-            if tail in KEYWORDS:
-                return KEYWORDS[tail]
+            # OCR 혼동 쌍(0↔o, 1↔l, 5↔s …)은 복합어 끝부분에서도 거리 0 — `REDIS_PASSW0RD`는 앞부분이 길어 아래 퍼지 한도를 넘었다 (rules-v3.9)
+            for t in (tail, tail.translate(_CONFUSION)):
+                if t in KEYWORDS:
+                    return KEYWORDS[t]
         if parts[-1] == "sk":   # PAYMENT_SK·STRIPE_SK — 비밀 키 약어. 단독 'SK'는 회사명 등이라 복합어 끝일 때만 (2026-10-28)
             return "api_key"
     if len(n) < _FUZZY_MIN_LEN:
@@ -241,12 +243,15 @@ def literal_password_slot(text: str, s: int, e: int) -> bool:
     붙여 쓴 `=`(.env·ini·ADO.NET)만. 코드의 `password = username`, `f(password=passwd)`, `kwargs[`는 아니다
     (시크릿 없는 코드 3,000파일에서 이 조건 없이 약한 값·D3를 켜면 마스킹 스팬 +113, 2026-11-06)."""
     v = text[s:e]
-    if re.search(r"[\[\](){},\s]", v) or _codeish(v.strip("\"'`")) or _norm(v) in _PW_KEYWORDS:
-        return False   # 식·식별자, 그리고 `password=password`(변수 전달)·`password: password`(문서 예시)
+    if re.search(r"[\[\](){},\s]", v) or _codeish(v.strip("\"'`")):
+        return False   # 식·식별자
+    # 값이 비밀번호 키워드 자체(`password=password` 변수 전달, `password: password` 문서 예시)는 리터럴이 아니다 — 단 대문자
+    # 환경변수 키(`DB_PASSWORD=password`)는 변수를 참조할 수 없어 적어 둔 값이다 (룰북 D2 "단어형 password도 호스트 없으면 가림", rules-v3.9)
+    kw_value = _norm(v) in _PW_KEYWORDS
     after = text[e:e + 3]
     prefix = text[text.rfind("\n", 0, s) + 1:s]
     if re.search(r"[?&][\w\-]+=$", prefix):
-        return True
+        return not kw_value
     m = re.search(r"([A-Za-z_][\w.\-]*)([\"']?)(\s*)([:=])(\s*)([\"']?)$", prefix)
     if not m:
         return False
@@ -257,6 +262,11 @@ def literal_password_slot(text: str, s: int, e: int) -> bool:
     if letters and letters[0].isupper() and lower <= 2 and lower * 4 <= len(letters) \
             and not before.rstrip().endswith(("(", ",")):
         return True   # 환경변수 `DB_PASSWORD=admin`, `PGPASSWORD=postgres psql …`
+    if kw_value:
+        # YAML·설정 줄 `password: password`(줄 맨 앞의 따옴표 없는 키 + 쌍점, 뒤에 `,` `;` `)` 없음)는 글자 그대로의 약한 값이다(룰북 D2).
+        # 코드의 변수 전달은 괄호·중괄호 안(`{ password: password }`, `f(password=password)`)이거나 객체 줄 끝 쉼표(`password: password,`)다
+        return (m.group(4) == ":" and not m.group(2) and re.fullmatch(r"\s*(?:-\s+)?", before) is not None
+                and not re.match(r"\s*[,;)}\]]", after))
     if re.match(r"\s*[|=,)]| [a-z]", after):
         return False   # 타입 주석·기본값·인자(`password: bytes | str`, `password: str = None`, `password: bytes,`), 문장(`password: Available when …`)
     if before[-1:] and before[-1] in _QUOTES and not m.group(2) and after[:1] and after[0] in _QUOTES:
@@ -334,6 +344,12 @@ def _after_keyword(text: str, kw_start: int, kw_end: int, strong_kw: bool) -> li
     """키워드 바로 뒤에 올 수 있는 자리들: (값 시작 위치, slot)."""
     out = []
     rest = text[kw_end:kw_end + 24]
+    # 타입 주석이 붙은 할당 `smtp_password: str = "값"`, `token: Optional[str] = '값'` (Python·TypeScript) — 값은 '=' 뒤의
+    # 문자열 리터럴. 아래 일반 할당보다 먼저 본다 (쌍점 뒤 'str'을 값으로 읽으면 진짜 값을 못 본다, 레드팀 R1 미탐 6, rules-v3.9)
+    m = re.match(r"\s*:\s*[A-Za-z_][\w.]*(?:\[[\w., |\[\]]*\])?(?:\s*\|\s*[A-Za-z_][\w.]*)*\s*=(?!=)\s*(?=[\"'`])",
+                 text[kw_end:kw_end + 40])
+    if m:
+        out.append((kw_end + m.end(), "assign"))
     m = re.match(r"\s*:?\s*(?:bearer|basic|token|digest)\s+", rest, re.I)   # Authorization: Bearer X — 할당보다 먼저
     if m:
         out.append((kw_end + m.end(), "header"))

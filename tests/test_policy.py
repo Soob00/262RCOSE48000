@@ -57,6 +57,9 @@ def test_d2_example_values_are_gray(text):
     ("postgres://postgres:postgres@db:5432", "postgres://postgres:postgres@db:5432"),       # compose 서비스명
     ("DB_PASSWORD=admin", "admin"),                                                          # 호스트 없음
     ("DB_PASSWORD=1234", "1234"),
+    ("DB_PASSWORD=password", "password"),            # 단어형 password도 호스트가 없으면 가림 (환경변수 키는 변수 참조가 아니다)
+    ("password: password", "password"),              # YAML·설정 줄 — 값이 키워드와 같아도 글자 그대로
+    ("  - password: password", "password"),
     ("password: administrator", "administrator"),   # v3.8까지는 사전 단어라 후보에서 뺐다(test_structural) — D2로 가림
     ("MYSQL_ROOT_PASSWORD: changeme", "changeme"),   # D2가 직접 든 약한 단어
     ('password = "admin"', "admin"),                 # 코드라도 따옴표로 적어 둔 값은 리터럴
@@ -76,6 +79,10 @@ def test_d2_weak_password_on_real_host_or_no_host_is_masked(text, value):
     "    conn = connect(host, password=passwd)",
     "    password = kwargs[name]",
     "    auth = (user, password)",
+    "    connect(password=password)",                # 변수 전달
+    "{ password: password }",                        # JS 객체에 변수 전달
+    "  password: password,",                         # 여러 줄 객체 리터럴의 한 줄
+    'creds = {"password": password}',
 ])
 def test_d2_non_values_in_password_slot_are_not_masked(text):
     assert masked(text) == [], masked(text)

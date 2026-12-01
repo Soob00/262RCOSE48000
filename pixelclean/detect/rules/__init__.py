@@ -10,12 +10,13 @@ from pixelclean.detect.rules.structural import find_structural_candidates
 from pixelclean.schema import Span
 
 # 후보 생성 규칙·줄바꿈 잇기·판별 보정의 버전. 응답·로그의 model_version 앞에 붙는다(판별기 가중치와 따로 바뀐다)
-RULES_VERSION = "rules-v3.8.1"
+RULES_VERSION = "rules-v3.9"
 
-# OCR은 "-----"를 "-"나 "—"로 줄여 읽는다. 대시 개수에 관대하게 잡는다.
-_DASH = r"[-–—_~]+"
-_PEM_BEGIN = re.compile(rf"{_DASH}\s*BEG[I1l]N[ A-Z0-9]*PR[I1l]VATE\s*KEY(?:\s*BLOCK)?\s*{_DASH}")
-_PEM_END = re.compile(rf"{_DASH}\s*END[ A-Z0-9]*PR[I1l]VATE\s*KEY(?:\s*BLOCK)?\s*{_DASH}")
+# OCR은 "-----"를 "-"나 "—"로 줄여 읽고, 점으로도 읽는다(`.....BEGIN`, `KEY-..-` — 레드팀 R2). 'I'를 빠뜨리고(`PRVATE`),
+# 끝 대시를 아예 못 읽기도 한다(`-----BEGIN PRIVATE KEY`). 표식 정의 한 곳에서 받는다 (rules-v3.9)
+_DASH = r"[-–—_~.]+"
+_PEM_BEGIN = re.compile(rf"{_DASH}\s*BEG[I1l]N[ A-Z0-9]*PR[I1l]?VATE\s*KEY(?:\s*BLOCK)?(?:\s*{_DASH})?")
+_PEM_END = re.compile(rf"{_DASH}\s*END[ A-Z0-9]*PR[I1l]?VATE\s*KEY(?:\s*BLOCK)?(?:\s*{_DASH})?")
 _PEM = re.compile(rf"{_PEM_BEGIN.pattern}.*?(?:{_PEM_END.pattern}|\Z)", re.S)
 # 스킴·구분자에 OCR 혼동을 허용한다: o↔0, l↔1↔I, s↔5, ://가 ;// 또는 :/ 로 읽히는 경우. 홀드아웃 미탐 13~15건이 전부
 # "노이즈 3%가 scheme://를 깨서 정규식 실패"였다(ablation의 connection_string/other). 사용자명·비밀번호·호스트 구조는 그대로 요구한다.
@@ -80,14 +81,26 @@ def pem_ranges(text: str) -> list[tuple[int, int]]:
     return [(m.start(), m.end()) for m in _PEM.finditer(text)]
 
 
+_B64_RUN = re.compile(r"[A-Za-z0-9+/=]{16,}")
+
+
 def _pem_body(text: str, m: re.Match) -> tuple[int, int]:
     """PEM 매치에서 BEGIN·END 머리줄을 뺀 본문 구간. 머리줄에는 비밀이 없고, 실화면 정답 박스도 본문 줄만 덮는다
-    (머리줄 박스가 오탐 박스로 세어졌다 — dev ide_032·033)."""
+    (머리줄 박스가 오탐 박스로 세어졌다 — dev ide_032·033).
+    머리줄은 줄 단위로 뺀다: OCR이 대시를 점으로 읽으면(`KEY-..-`, `.--END`) 정규식이 점 앞에서 끝나 남은 조각이 본문으로
+    들어갔다(레드팀 R2 오탐 15, rules-v3.9). 같은 줄에 본문이 이어지는 한 줄 PEM(JSON의 `\\n`)은 그대로 둔다."""
     s = _PEM_BEGIN.match(text, m.start()).end()
+    nl = text.find("\n", s, m.end())
+    if nl != -1 and not _B64_RUN.search(text, s, nl):
+        s = nl
     while s < m.end() and text[s] in " \t\n":
         s += 1
     end = _PEM_END.search(text, s, m.end())
     e = end.start() if end else m.end()
+    if end:
+        ls = text.rfind("\n", s, e) + 1 or s
+        if not _B64_RUN.search(text, ls, e):
+            e = ls
     while e > s and text[e - 1] in " \t\n":
         e -= 1
     nl = text.rfind("\n", s, e)
@@ -109,6 +122,13 @@ _CONN_NO_AT_BARE = re.compile(
     r"[:;]/{1,2}[^\s:;/@\"']+[:;][^\s/@\"':,]{3,}(?<=[A-Za-z]):\d{2,5}(?:/[\w.\-]*)?", re.I)
 
 
+# PIN (rules-v3.9): Flask·Werkzeug 디버거 `Debugger PIN: 123-456-789`(노출되면 브라우저 콘솔에서 서버 코드 실행), HSM·스마트카드
+# `--pin 1234`·`--so-pin`·`pin-value=1234`, 배포 승인 `pin - 381946`. 'pin' 바로 뒤 숫자 4~8자리(또는 3~4자리 묶음 2~4개)만 —
+# GPIO 핀 번호(`LED_PIN = 13`, 1~2자리)·버전 고정(`pin the version`)·`pinMode(7, …)`은 아니다. 키워드 + 숫자 형식 자체가 증거
+_PIN = re.compile(r"(?i)(?<![A-Za-z])(?:so[-_]?)?pin(?:[-_ ]?(?:code|value|number))?(?:[ \t]*[:=][ \t]*|[ \t]*-(?!-)[ \t]*|[ \t]+)"
+                  r"[\"']?(\d{4,8}|\d{3,4}(?:-\d{3,4}){1,3})(?![\w.\-])")
+
+
 def find_structural(text: str, block: int = 0) -> list[Span]:
     """gitleaks가 부분만 잡는 다중 라인 PEM과 자격증명 포함 접속 문자열을 통째로 잡는다."""
     spans = []
@@ -123,6 +143,8 @@ def find_structural(text: str, block: int = 0) -> list[Span]:
         spans += [Span(block=block, start=m.start(), end=m.end(), type="connection_string", confidence=0.9, source="rule",
                        rule_id="conn-string") for m in rx.finditer(text)
                   if not any(min(m.end(), q.end) > max(m.start(), q.start) for q in spans)]
+    spans += [Span(block=block, start=m.start(1), end=m.end(1), type="password", confidence=0.95, source="rule", rule_id="pin")
+              for m in _PIN.finditer(text)]
     return spans
 
 
@@ -141,24 +163,35 @@ def find_pem_across_blocks(texts: list[str]) -> list[Span]:
     """OCR이 PEM 헤더·본문·푸터를 서로 다른 블록으로 쪼갠 경우: BEGIN이 열린 뒤 END까지의 블록을 통째로 잡는다."""
     spans: list[Span] = []
     opened_at: int | None = None
+    after_body = False   # 직전 줄이 본문 줄이었나 — 블록 경계를 넘어 이어진다(꼬리 줄이 다음 블록 첫 줄일 때)
     for i, text in enumerate(texts):
         if opened_at is None:
             m = _PEM_BEGIN.search(text)
             if m and not _PEM_END.search(text, m.end()):
                 opened_at = i
+                after_body = _pem_body_line(text.rstrip().rsplit("\n", 1)[-1])
             continue  # BEGIN이 있는 블록 자체는 find_structural이 \Z까지 잡는다
         end = _PEM_END.search(text)
         stop = end.start() if end else len(text)
         # 본문처럼 생긴 줄만 가린다. 읽기 순서로 BEGIN과 END 사이에 끼어든 사이드바(파일 이름)·줄 번호 칸을 통째로
         # 가리던 문제(실화면 dev ide_033: `server.key`·`.gitignore`·`Dockerfile`·`1`이 개인 키로 가려짐)
+        # 본문 줄 바로 뒤의 짧은 base64 조각 줄은 줄바꿈된 꼬리다(말풍선에서 접힌 두세 글자 줄 — 레드팀 R2 미탐, rules-v3.9)
+        # END 줄 앞 조각(`12 ----END`의 `12`)과 IDE 줄 번호(숫자만)는 꼬리가 아니다
         pos = 0
-        for line in text[:stop].split("\n"):
-            if _pem_body_line(line):
+        lines = text[:stop].split("\n")
+        for k, line in enumerate(lines):
+            body = _pem_body_line(line)
+            tail = after_body and not (end and k == len(lines) - 1) and re.fullmatch(r"[A-Za-z0-9+/=]{1,15}", line.strip()) \
+                and not line.strip().isdigit()
+            if body or tail:
                 a = pos + len(line) - len(line.lstrip())
                 spans.append(Span(block=i, start=a, end=pos + len(line.rstrip()), type="private_key", confidence=0.9,
                                   source="rule", rule_id="pem-block"))
+            after_body = body
             pos += len(line) + 1
-        if end or i - opened_at >= 8:  # 푸터를 못 찾아도 무한정 번지지 않게
+        # 푸터를 못 찾아도 무한정 번지지 않게. IDE·채팅은 접힌 줄마다 블록이 따로라 8블록이면 END 전에 끊겼다(레드팀 R2 data_47) —
+        # 2048비트 키(본문 26줄)를 줄마다 접어도 들어가게 64. 그 사이에서도 본문 모양 줄·꼬리 줄만 가린다 (rules-v3.9)
+        if end or i - opened_at >= 64:
             opened_at = None
     return spans
 

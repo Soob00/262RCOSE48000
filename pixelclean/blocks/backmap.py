@@ -40,6 +40,20 @@ def span_to_boxes(block: Block, span: Span, image_size: tuple[int, int] | None =
     return boxes
 
 
+def _pem_fill(boxes: list[DetectedBox]) -> list[DetectedBox]:
+    """개인 키 본문은 줄이 아니라 영역으로 가린다: 위아래로 이어진 private_key 박스 사이에 틈이 있으면 두 줄과 틈을 함께 덮는
+    박스를 더한다. 말풍선에서 접힌 한두 글자 꼬리 줄(`v`, `+`)은 OCR이 아예 못 읽어 스팬이 없다(레드팀 R2 미탐, rules-v3.9)."""
+    pk = sorted((b for b in boxes if b.type == "private_key" and b.masked_by_default), key=lambda b: b.box[1])
+    fills = []
+    for a, b in zip(pk, pk[1:]):
+        (ax, ay, aw, ah), (bx, by, bw, bh) = a.box, b.box
+        gap = by - (ay + ah)
+        if 0 < gap <= 1.5 * max(ah, bh) and min(ax + aw, bx + bw) > max(ax, bx):   # 바로 아래 줄, x가 겹친다
+            x0, x1 = min(ax, bx), max(ax + aw, bx + bw)
+            fills.append(a.model_copy(update={"box": (x0, ay, round(x1 - x0, 1), round(by + bh - ay, 1))}))
+    return boxes + fills
+
+
 def spans_to_boxes(blocks: list[Block], spans: list[Span],
                    image_size: tuple[int, int] | None = None) -> list[DetectedBox]:
-    return [box for sp in spans for box in span_to_boxes(blocks[sp.block], sp, image_size)]
+    return _pem_fill([box for sp in spans for box in span_to_boxes(blocks[sp.block], sp, image_size)])
