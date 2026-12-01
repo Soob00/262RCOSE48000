@@ -98,6 +98,56 @@ def pixel_scores(gold: Sequence[BoxT], preds: Sequence[BoxT]) -> dict:
             "covered_ge_0.8": sum(c >= OVERLAP for c in cov) / n, "n_gold_boxes": len(gold)}
 
 
+def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
+    """비율 k/n의 Wilson 95% 구간. 표본이 작거나 0건일 때도 쓸 수 있다(미탐 0/107 → 상한 3.5%)."""
+    if n == 0:
+        return 0.0, 1.0
+    p = k / n
+    d = 1 + z * z / n
+    c = (p + z * z / (2 * n)) / d
+    h = z * ((p * (1 - p) + z * z / (4 * n)) / n) ** 0.5 / d
+    return max(0.0, c - h), min(1.0, c + h)
+
+
+def substring_edit_distance(pattern: str, text: str) -> int:
+    """pattern을 text의 어느 부분 문자열과 맞출 때의 최소 편집거리(Sellers). OCR 줄에서 정답 값이 몇 글자 틀렸나를 잰다.
+    text가 비면 len(pattern). 행 단위로 벡터화했다 — 1,700자 PEM도 수십 ms."""
+    if pattern in text:
+        return 0
+    if not text or not pattern:
+        return len(pattern)
+    import numpy as np
+    t = np.frombuffer(text.encode("utf-32-le"), dtype=np.uint32)
+    idx = np.arange(len(t) + 1)
+    prev = np.zeros(len(t) + 1, dtype=np.int64)
+    for i, pc in enumerate(pattern, 1):
+        cur = np.empty_like(prev)
+        cur[0] = i
+        cur[1:] = np.minimum(prev[1:] + 1, prev[:-1] + (t != ord(pc)))
+        prev = np.minimum.accumulate(cur - idx) + idx   # 삽입(cur[j-1] + 1)의 연쇄를 한 번에
+    return int(prev.min())
+
+
+def masked_area(size: tuple[int, int], rects: Sequence[BoxT], keep: Sequence[BoxT] = ()) -> tuple[float, float]:
+    """(화면 면적 중 마스킹 박스 합집합이 덮은 비율, 그중 keep(정답 박스) 바깥 비율 — 과대 마스킹 지표).
+    겹침 판정(IoU > 0)만으로는 화면을 크게 덮을수록 유리해진다. 화면 밖으로 나간 박스는 화면 안 부분만 센다."""
+    import math
+
+    import numpy as np
+    w, h = size
+    if w <= 0 or h <= 0:
+        return 0.0, 0.0
+    m = np.zeros((h, w), bool)
+
+    def paint(boxes: Sequence[BoxT], value: bool) -> None:
+        for x, y, bw, bh in boxes:
+            m[max(0, int(y)):max(0, math.ceil(y + bh)), max(0, int(x)):max(0, math.ceil(x + bw))] = value
+    paint(rects, True)
+    total = float(m.mean())
+    paint(keep, False)
+    return total, float(m.mean())
+
+
 def cohen_kappa(a: Sequence[str], b: Sequence[str]) -> float:
     """두 평가자의 항목별 레이블(예: 문자 단위 태그) 일치도."""
     if len(a) != len(b) or not a:

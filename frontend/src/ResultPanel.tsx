@@ -130,7 +130,7 @@ export default function ResultPanel({
                       <strong>{typeInfo(b.type).label}</strong>
                       <small>
                         {b.confidence !== null
-                          ? `${Math.round(b.confidence * 100)}% · ${SOURCE[b.source]}${b.confidence < 0.7 ? " · 확인 필요" : ""}`
+                          ? `${Math.round(b.confidence * 100)}% · ${SOURCE[b.source]}${b.confidence < 0.7 || b.reason === "needs_review" ? " · 확인 필요" : ""}`
                           : `${Math.round(b.box[2])} × ${Math.round(b.box[3])} px`}
                       </small>
                       <small>

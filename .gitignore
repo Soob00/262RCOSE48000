@@ -8,6 +8,7 @@ __pycache__/
 # 평가셋 이미지·외부 데이터셋 원본
 /datasets/
 /evalset/*
+/redteam/
 web/node_modules/
 web/dist/
 .env
@@ -29,3 +30,7 @@ runs.jsonl
 /web/
 !/evalset/README.md
 !/frontend/
+# 평가 덤프·OCR 캐시(화면 텍스트가 들어 있다)
+/out/
+# Claude Code 개인 설정 (팀 공용은 .claude/settings.json)
+.claude/settings.local.json

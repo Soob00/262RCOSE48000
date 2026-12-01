@@ -15,7 +15,11 @@ from pixelclean.detect.rules import pem_ranges
 from pixelclean.schema import SECRET_TYPES, Span
 
 LABELS = ("genuine", "placeholder", "irrelevant")
-DEFAULT_MODEL = Path(os.environ.get("PIXELCLEAN_STAGE2_MODEL", "models/stage2_lgbm.txt"))
+# 기본 경로는 저장소 루트 기준(이 파일에서 세 단계 위). 실행 폴더 기준이던 때는 다른 폴더에서 서버·평가를 띄우면 판별기 없이 조용히
+# 휴리스틱으로 돌았다 — 11-24 레드팀 첫 실행이 그래서 무효였고, v3.13을 다른 폴더에서 돌리면 레드팀 R1 오탐이 2.2% → 14.3%였다.
+# 환경변수로 준 경로는 그대로 쓴다 (rules-v3.13.1)
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+DEFAULT_MODEL = Path(os.environ.get("PIXELCLEAN_STAGE2_MODEL") or _REPO_ROOT / "models" / "stage2_lgbm.txt")
 # cross-encoder(detect/filter/cross.py)가 있으면 P(genuine)은 그쪽이 내고, placeholder/irrelevant 구분만 LightGBM이 한다.
 # MSR test F1 0.914 vs LightGBM 0.849 (2026-10-11). CPU에서는 후보당 수십 ms라 기본은 꺼 둔다.
 CROSS_MODEL = os.environ.get("PIXELCLEAN_STAGE2_CROSS")
@@ -35,18 +39,32 @@ _HARD_PLACEHOLDER = re.compile(r"(?i:x{8,})|\*{6,}|•{4,}|^<[^<>]{2,40}>$|^\$\{
 
 
 # 비밀번호 자리는 마지막 '@'까지 — 비밀번호 속 '@'(`abrock:Admin@1071*@cache.svc`)에서 끊으면 'Admin'을 예시 값으로 봤다 (2026-10-28)
-_CONN_USERINFO = re.compile(r"://([^\s:/@]*)\s?:(\S*)@")
+# 쌍점 뒤 공백도 받는다 — OCR 공백 관용 꼴(`user: password@localhost`)이 예시값 판정을 비켜 가지 않게 (v3.10)
+_CONN_USERINFO = re.compile(r"://([^\s:/@]*)\s?:\s?(\S*)@")
 _PLACEHOLDER_PW = frozenset({"password", "passwd", "pass", "pwd", "secret", "changeme", "example", "test", "user", "admin",
                              "your_password", "yourpassword", "mypassword", "pw", "xxx", "***", "<password>", "[password]"})
 
 
+# 룰북 v3.8.1 D2: 단어형 비밀번호를 예시값으로 봐도 되는 호스트 — 로컬·example.*·템플릿 자리. 문서 예시의 글자 그대로인
+# `host`·`hostname`(`https://user:pass@host:port/path`)도 템플릿 자리로 본다. 사설 IP·`.internal`·compose 서비스명(`db`)은 운영이다
+_EXAMPLE_HOST = re.compile(r"localhost|127\.0\.0\.1|\[?::1\]?|(?:[\w\-]+\.)*example(?:\.[a-z]{2,})+|<[^<>]+>|\$\{[^}]+\}|"
+                           r"\{\{[^}]+\}\}|host(?:name)?|your[\w\-.]*", re.I)
+
+
 def _placeholder_conn(cand: str) -> bool:
-    """문서·예제의 접속 문자열 `postgresql://user:password@localhost:5432/app` — 비밀번호 자리가 단어 'password' 같은 예시 값."""
+    """문서·예제의 접속 문자열 — 비밀번호 자리가 템플릿 표시(`<password>`·`${PW}`·`***`)면 호스트와 무관하게, 단어형 예시
+    값(`password`·`admin`·`changeme`)이면 호스트가 로컬·예시일 때만 예시값(D2). `root:admin@prod-db.internal`은 가린다."""
+    cand = re.sub(r"[:;] //", "://", cand, count=1)   # 스킴 쌍점 뒤 OCR 공백 `postgres: //` (v3.10)
     m = _CONN_USERINFO.search(cand)
     if not m:
-        return False
+        # OCR이 '@'를 a·0으로 읽었다(`user:passwordalocalhost:5432`, 실화면 dev terminal_041) — 로컬 호스트 앞을 비밀번호로 본다
+        m = re.search(r"://[^\s:/@]*:(\S+?)[a0]?(?:localhost|127\.0\.0\.1)(?=[:/]|$)", cand, re.I)
+        return bool(m) and m.group(1).lower() in _PLACEHOLDER_PW
     pw = m.group(2).lower()
-    return pw in _PLACEHOLDER_PW or bool(re.fullmatch(r"<[^>]+>|\$\{?\w+\}?|\*+|x{3,}|%\w+%|\{\{.*\}\}", pw))
+    if re.fullmatch(r"<[^>]+>|\[[^\]]+\]|\$\{?\w+\}?|\*+|x{3,}|%\w+%|\{\{.*\}\}", pw):
+        return True
+    host = re.match(r"\s?(\[[^\]]*\]|[^\s:/?#]*)", cand[m.end():]).group(1)
+    return pw in _PLACEHOLDER_PW and bool(_EXAMPLE_HOST.fullmatch(host))
 
 
 # 값 자체에 예시 흔적이 있는가: 예시 단어·연속 문자·반복
@@ -82,12 +100,63 @@ def _symbol_secret(sp: Span, cand: str) -> bool:
             and not _PLACEHOLDERISH.search(v) and not re.search(r"[\[({<]", v))
 
 
+def _secret_key_slot(key: re.Match | None, cand: str) -> bool:
+    """값이 분명한 시크릿 키 이름(`client_secret`, `X-Api-Key`, `JWT_SECRET`) 바로 뒤에 적힌 토큰인가: 16자 이상, 토큰 글자뿐, 숫자 포함.
+    `cache_key = <md5>`, `next_page_token: …`, `api_key_hash = …`는 키 이름에서 빠진다. 값이 식별자 모양이면(변수를 넘기는
+    `entity_mask2_token=entity_mask2_token` — 시크릿 없는 코드 2만 조각에서 나온 오탐 2건) 값이 아니다."""
+    from pixelclean.detect.rules.structural import secret_key_name
+    v = cand.strip("\"'`")
+    if re.fullmatch(r"[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+|[a-z]+(?:[A-Z][a-z0-9]+)+", v):
+        return False
+    return (key is not None and bool(key.group(1).split()) and secret_key_name(key.group(1).split()[-1])
+            and re.fullmatch(r"[A-Za-z0-9+/=_\-]{16,}", v) is not None and bool(re.search(r"\d", v)))
+
+
+def _bearer_slot(sp: Span, cand: str) -> bool:
+    """`Authorization: Bearer 값` 자리의 토큰 모양 값(16자 이상, 토큰 글자뿐, 문자 종류 둘 이상)."""
+    v = cand.strip("\"'`")
+    return (sp.rule_id == "struct-header" and re.fullmatch(r"[A-Za-z0-9+/=_\-.~]{16,}", v) is not None
+            and sum(bool(re.search(p, v)) for p in (r"[a-z]", r"[A-Z]", r"\d")) >= 2)
+
+
+# 키 이름이 값이 해시·ID임을 밝힌다: commit_sha, image_digest, etag, checksum, request_id, deviceId …
+_HASHY_KEY = re.compile(r"(?i)sha\d*|hash|digest|checksum|commit|etag|fingerprint|uuid|guid|integrity|nonce|(?:^|[_\-.])ids?$|[a-z]Ids?$")
+
+
+def _keyed_slot(text: str, sp: Span) -> bool:
+    """구조 생성기가 키 이름 자리(할당·라벨·헤더·플래그·URL 파라미터·표 머리글)에서 뽑은 값인가, 그리고 그 키가 해시·ID 이름이 아닌가.
+    키는 같은 줄 값 앞의 마지막 단어, 값이 줄 맨 앞이면 윗줄의 마지막 단어(`client_secret=` ↵ 값)."""
+    from pixelclean.detect.rules.structural import _NOT_SECRET_NAME, _codeish, _secretish, literal_password_slot
+    v = text[sp.start:sp.end].strip("\"'`")
+    ls = text.rfind("\n", 0, sp.start) + 1
+    # 해시처럼 생긴(16자 이상, 숫자 있음) 적어 둔 값만 — 상수 참조 `{"X-Api-Key": API_KEY}`, 경로 `invoices/nov.pdf`, 코드 할당
+    # `lp2bs_signature = lp2bp_signature`는 아니다. 적어 둔 값 판정은 D3와 같은 literal_password_slot, 값이 줄 맨 앞이면 윗줄이 `키=`·`키:`로 끝날 때
+    if not (sp.rule_id or "").startswith(("struct-", "layout-")) or len(v) < 16 or not _secretish(v) or not re.search(r"\d", v):
+        return False
+    if any(_codeish(piece) for piece in re.split(r"[:\s]+", v) if piece):
+        return False   # 줄바꿈 잇기가 붙인 `antlr4.BufferedTokenStream…` ↵ `:param` — 조각이 코드 식(점 경로·호출)이다
+    prev = text[text.rfind("\n", 0, ls - 1) + 1:ls].rstrip() if ls > 0 else ""
+    if not (literal_password_slot(text, sp.start, sp.end) or (not text[ls:sp.start].strip("\"'` ") and re.search(r"[A-Za-z]\w*\s*[:=]$", prev))):
+        return False
+    words = re.findall(r"[A-Za-z][\w.\-]*", text[max(ls, sp.start - 60):sp.start])
+    if not words and ls > 0:
+        words = re.findall(r"[A-Za-z][\w.\-]*", text[max(text.rfind("\n", 0, ls - 1) + 1, ls - 60):ls])
+    # 페이지 토큰·커서·상태값 이름(`next_page_token`, `sync_token`)도 시크릿 키 이름이 아니다 — secret_key_name과 같은 목록 (병합 v3.13)
+    return not (words and (_HASHY_KEY.search(words[-1]) or _NOT_SECRET_NAME.search(words[-1])))
+
+
 def _exempt_slot(sp: Span, cand: str) -> bool:
-    from pixelclean.detect.rules.structural import _pw_shape
+    from pixelclean.detect.rules.structural import _pw_shape, _weak_slot_value
     rid = sp.rule_id or ""
     if rid.startswith("layout-") or rid in ("ctx-neighbor", "ctx-chat", "ctx-answer"):
         return True
-    return rid in _PW_SLOTS and sp.type == "password" and _pw_shape(cand)
+    # v3.9: 비밀번호 전용 자리가 받은 약한 값(`비번 1234`, `-padmin`, `admin / 8882`)도 면제 — 모양으로는 판별기가 해시·예시로 내린다
+    return rid in _PW_SLOTS and sp.type == "password" and (_pw_shape(cand) or _weak_slot_value(cand.strip("\"'`")))
+
+
+def stage2_loaded() -> bool:
+    """판별기(LightGBM 파일 또는 cross-encoder)가 실제로 쓰이는가. False면 같은 피처 위의 휴리스틱으로 돈다 — 서버는 이때 뜨지 않는다."""
+    return bool(CROSS_MODEL) or DEFAULT_MODEL.exists()
 
 
 @lru_cache(maxsize=2)
@@ -196,16 +265,33 @@ def stage2(text: str, spans: list[Span], preset: str = "balanced", model_path: P
                 and sp.source != "model" and sp.confidence >= 0.95):
             # 접두어가 고정된 공급자 규칙은 형식 자체가 증거 — placeholder 여부만 본다
             g, p, _ = classify(text, sp.start, sp.end, model_path, sp.rule_id)
-            out.append(sp.model_copy(update={"type": "placeholder"}) if p > 0.8 else sp)
+            if p > 0.8 and ((sp.type == "password" and sp.rule_id != "ctx-chat")
+                            or (sp.rule_id == "conn-string" and _CONN_USERINFO.search(cand))):
+                # 룰북 v3.8.1 D3: 비밀번호 자리(자격증명 든 URL 포함)를 확률만 보고 예시값으로 내리지 않는다 — 가리되 확인 필요.
+                # 규칙으로 확실한 예시값(템플릿·로컬 호스트의 단어)은 위 _placeholder_conn·_HARD_PLACEHOLDER가 먼저 거른다.
+                # ctx-chat은 자리가 아니다: 키워드·라벨·질문 없이 대화 줄의 모양만으로 올린 후보라 판별기 판정을 따른다 (v3.8.2)
+                out.append(sp.model_copy(update={"reason": "needs_review"}))
+            else:
+                out.append(sp.model_copy(update={"type": "placeholder"}) if p > 0.8 else sp)
             continue
-        from pixelclean.detect.rules.structural import _codeish
-        key = re.search(r"([A-Za-z_][\w .\-]{0,40}?)\s*[\"']?\s*(?::=|[:=])\s*[\"'`]*$", text[text.rfind("\n", 0, sp.start) + 1:sp.start])
+        from pixelclean.detect.rules.structural import _PATH_VALUE, _codeish, literal_password_slot
+        line_start = text.rfind("\n", 0, sp.start) + 1
+        prefix = text[line_start:sp.start]
+        if line_start and not prefix.strip("\"'` \t"):
+            # 값이 줄 맨 앞이면 키는 윗줄 끝에 있다 — 말풍선이 `client_secret =` 뒤에서 줄을 바꾼다 (v3.11)
+            prefix = text[text.rfind("\n", 0, line_start - 1) + 1:line_start - 1] + " " + prefix
+        key = re.search(r"([A-Za-z_][\w .\-]{0,40}?)\s*[\"']?\s*(?::=|[:=])\s*[\"'`]*$", prefix)
         if key and re.search(r"(?i)example|sample|dummy|fake|mock", key.group(1)):
             # 키 이름이 예시임을 밝힌 값(`API_KEY_SAMPLE: …`, `example_key=…`) — 형식 규칙이 아닌 후보만 (v3.5)
             out.append(sp.model_copy(update={"type": "placeholder", "confidence": 0.9}))
             continue
-        if _codeish(cand.strip("\"'`")):
+        if key and sp.type == "password" and key.group(1).split()[-1].lower() == "pwd" and _PATH_VALUE.fullmatch(cand.strip("\"'`")):
+            # 셸 변수 PWD(작업 폴더)의 경로 값 — 판별기가 통과시켜도 비밀번호가 아니다. 다른 키(`DB_PASSWORD=/x9Kq`)는 건드리지 않는다 (v3.8.2)
+            out.append(sp.model_copy(update={"type": "hash_or_id", "confidence": 0.9}))
+            continue
+        if _codeish(cand.strip("\"'`")) and not re.match(r"[\"'`]?eyJ[A-Za-z0-9_\-]{17,}\.", cand):
             # `token[:-1]`, `n.lower()`, `OAuthFlowClientCredentials` — 코드 식·식별자 (시크릿 없는 코드 5만 조각 오탐, 2026-10-27)
+            # 단, 줄바꿈에 잘린 JWT 머리(`eyJhbGci…VCJ9.eyJzd`)는 `이름9.속성` 꼴이라 코드 식으로 보였다 — `eyJ`로 시작하면 아니다 (v3.11)
             out.append(sp.model_copy(update={"type": "hash_or_id", "confidence": 0.9}))
             continue
         g, p, i = classify(text, sp.start, sp.end, model_path, sp.rule_id)
@@ -217,6 +303,22 @@ def stage2(text: str, spans: list[Span], preset: str = "balanced", model_path: P
             out.append(sp.model_copy(update={"confidence": round(max(g, 0.5), 4)}))
         elif i > p and _symbol_secret(sp, cand):
             out.append(sp.model_copy(update={"type": "password", "confidence": round(max(g, 0.5), 4)}))
+        elif sp.type == "password" and literal_password_slot(text, sp.start, sp.end):
+            # 룰북 v3.8.1 D3: 비밀번호 자리 값을 판별기가 확률만 보고 예시값·해시로 내렸다 → 비밀번호로 남겨 가리고 확인 필요로 표시.
+            # 판별기 주 학습 데이터(MSR)와 자리 증거가 어긋나는 곳이고, 틀렸을 때 비용이 비대칭이다(CLI mask에는 검수가 없다).
+            # 적어 둔 값(리터럴)일 때만 — 코드의 `password = username`·`kwargs[`는 판별기 판정을 따른다
+            out.append(sp.model_copy(update={"confidence": round(max(g, 0.05), 4), "reason": "needs_review"}))
+        elif (sp.type in ("api_key", "token") and ((i > p and (_secret_key_slot(key, cand) or _bearer_slot(sp, cand)))
+                                                    or (_bearer_slot(sp, cand) and cand.lstrip("\"'`").startswith("eyJ")))
+              or i > p and _keyed_slot(text, sp)):
+            # 룰북 v3.8.1 2절 단서: 해시처럼 생겨도 시크릿 키 이름 바로 뒤에 있으면 가린다(`client_secret = 9f8e…`).
+            # 판별기는 값의 모양만으로 hex 40자를 해시로 내린다 — 잡음 벤치마크에서 `client_secret = <hex 40>`의 46%(11/24).
+            # `Authorization: Bearer 값`도 같은 자리다(룰북 토큰 행): OCR이 JWT의 점을 틀리면 형식 규칙이 빠지고 머리 조각만 남아 해시로 내려갔다.
+            # D3와 같은 방식으로 가리되 확인 필요로 표시한다. 예시값으로 본 것(p ≥ i)은 건드리지 않는다 — 단, Bearer 자리의 `eyJ…`는
+            # JWT의 머리 조각이다(base64로 쓴 `{"`). 모든 JWT가 같은 글자로 시작해 판별기가 예시값으로 보기도 한다 (v3.11)
+            # _keyed_slot(rules-v3.9)은 같은 단서를 키 이름 목록이 아니라 자리로 본다: 구조 생성기가 키 이름 자리에서 뽑은, 적어 둔 값이고
+            # 키 이름이 해시·ID임을 밝히지 않으면(`commit_sha`, `digest`, `*_id`) 가린다 — 목록에 없는 키 이름(레드팀 16진수 값)까지
+            out.append(sp.model_copy(update={"confidence": round(max(g, 0.05), 4), "reason": "needs_review"}))
         elif p >= i:
             out.append(sp.model_copy(update={"type": "placeholder", "confidence": round(p, 4)}))
         else:

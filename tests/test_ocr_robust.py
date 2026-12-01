@@ -13,7 +13,7 @@ f = Fakes(seed=27)
 
 def masked_text(text: str) -> list[str]:
     """detect(full)가 마스킹 대상으로 남긴 스팬 문자열들."""
-    return [text[sp.start:sp.end] for sp in detect([text], mode="full") if sp.type not in AUX_TYPES]
+    return [text[sp.start:sp.end] for sp in detect([text], mode="full", scope="all") if sp.type not in AUX_TYPES]
 
 
 def covers(text: str, value: str) -> bool:

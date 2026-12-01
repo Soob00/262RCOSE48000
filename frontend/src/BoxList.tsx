@@ -180,6 +180,11 @@ export default function BoxList(props: Props) {
                 >
                   {SOURCE_LABEL[b.source]}
                 </span>
+                {b.reason === "needs_review" && (
+                  <span className="badge" title="판별기는 예시값으로 봤지만 비밀번호 자리라 가렸습니다">
+                    확인 필요
+                  </span>
+                )}
                 {n > 1 && <span className="badge">{n}줄</span>}
                 <button
                   className="icon-button remove"

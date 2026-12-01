@@ -36,6 +36,8 @@ const ARROWS: Record<string, [number, number]> = {
   ArrowUp: [0, -1],
   ArrowDown: [0, 1],
 };
+// ?blind — 레드팀 평가셋 라벨링(docs/REDTEAM_GUIDE.md). 탐지를 부르지 않아 모델 박스가 정답에 섞이지 않는다. 백엔드 없이 돈다
+const BLIND = new URLSearchParams(location.search).has("blind");
 
 export default function App() {
   // 이미지는 메모리(object URL)에만 둔다 — 서버·로컬 저장소에 남기지 않는다
@@ -59,7 +61,7 @@ export default function App() {
   >(null);
   const [dragging, setDragging] = useState(false); // 파일을 창 위로 끌고 오는 중
   // 라벨링 모드(평가셋 정답 만들기): 박스마다 타입·값을 적고 화면 정보를 붙여 JSON으로 내보낸다
-  const [labeling, setLabeling] = useState(false);
+  const [labeling, setLabeling] = useState(BLIND);
   const [meta, setMeta] = useState<ScreenMeta>({
     file: "",
     screenKind: "",
@@ -200,7 +202,8 @@ export default function App() {
     setPicked([]);
     setMeta((m) => ({ ...m, file: file.name, screenKind: "", conditions: [] })); // 작성자는 이미지가 바뀌어도 그대로
     dirty.current = false;
-    run(file, preset);
+    if (BLIND) setReady(true); // 탐지 없이 바로 라벨링 — 검사 완료 화면(ready)을 거쳐야 라벨 패널이 뜬다
+    else run(file, preset);
   }
 
   // 탐지 요청. 응답이 오면 서버 박스를 새 결과로 바꾸고 수동 추가 박스는 남긴다

@@ -12,7 +12,7 @@ from pydantic import AfterValidator, BaseModel, Field
 NL = "\n"
 NL_TOKEN = "[NL]"
 
-SCHEMA_VERSION = "1.1"
+SCHEMA_VERSION = "1.3"   # 1.3: review(확인 알림 영역) 추가 — 2026-12-01
 TAXONOMY_PATH = Path(__file__).with_name("taxonomy.yaml")
 _TAXONOMY_BYTES = TAXONOMY_PATH.read_bytes()
 TAXONOMY_SHA256 = hashlib.sha256(_TAXONOMY_BYTES).hexdigest()
@@ -39,6 +39,11 @@ Source = Literal["rule", "model", "both"]
 # rules·rules+entropy = 충실판 룰, rules+struct = 강화판(구조 기반 후보 생성기 포함). full은 전부 + Stage 2.
 Mode = Literal["rules", "rules+entropy", "rules+struct", "rules+ai", "full"]
 Preset = Literal["strict", "balanced", "relaxed"]
+# 룰북 v3.8.1 7절: mvp = 개발 시크릿만(개인정보 규칙 결과를 내지 않는다), all = 개인정보 포함
+Scope = Literal["mvp", "all"]
+# 박스의 근거(룰북 v3.8.1). needs_review = D3 판별기 확률로만 내려간 비밀번호 자리 값(가리되 확인 필요),
+# share_link = D4 문서 공유 링크(회색). 없으면 None
+Reason = Literal["needs_review", "share_link"]
 
 
 def bio_labels() -> list[str]:
@@ -86,6 +91,7 @@ class Span(BaseModel):
     confidence: float = Field(ge=0.0, le=1.0)
     source: Source = "rule"
     rule_id: Optional[str] = None
+    reason: Optional[Reason] = None
 
 
 class DetectedBox(BaseModel):
@@ -96,6 +102,14 @@ class DetectedBox(BaseModel):
     box: tuple[float, float, float, float]  # x, y, w, h
     source: Source
     masked_by_default: bool
+    reason: Optional[Reason] = None
+
+
+class ReviewRegion(BaseModel):
+    """가리지는 않았지만 사용자가 직접 확인해야 할 곳 — OCR이 흐리거나 작은 글씨를 자신 없게 읽은 줄(pixelclean/review.py)."""
+
+    box: tuple[float, float, float, float]  # x, y, w, h (원본 픽셀)
+    reason: Literal["low_ocr_confidence"] = "low_ocr_confidence"
 
 
 class LatencyMs(BaseModel):
@@ -110,3 +124,4 @@ class DetectResponse(BaseModel):
     boxes: list[DetectedBox]
     latency_ms: LatencyMs
     image_size: tuple[int, int]  # width, height
+    review: list[ReviewRegion] = Field(default_factory=list)  # 비어 있으면 알림 없음 (1.3)

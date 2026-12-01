@@ -3,7 +3,7 @@
 스크린샷을 붙여넣으면 2초 안에 API 키·비밀번호·한국어 개인정보를 찾아 단색 박스로 가려 주는 서비스.
 계획서 v2(개발자 모드, 2026-09-21 범위 축소 결정): https://claude.ai/code/artifact/f9674134-a8b4-44f2-8e67-666d11e319be
 계획서 v1(원본): https://claude.ai/code/artifact/a274380a-3cb1-4bca-8578-272ee6fabaa0
-**새 Claude 세션은 작업을 시작하기 전에 [docs/HANDOFF.md](docs/HANDOFF.md)를 먼저 읽을 것.** 현황·측정 수치·지뢰·미구현·우선순위·논문 읽기 순서가 전부 거기 있다. 이 파일(CLAUDE.md)은 규칙, HANDOFF.md는 현황이다. (팀원용 안내는 README의 역할별 표 — HANDOFF는 AI 담당 전용.)
+**새 Claude 세션은 작업을 시작하기 전에 [docs/HANDOFF.md](docs/HANDOFF.md)를 먼저 읽을 것.** 현황·측정 수치·지뢰·미구현·우선순위·논문 읽기 순서가 전부 거기 있다. 이 파일(CLAUDE.md)은 규칙, HANDOFF.md는 현황이다. 규칙을 강제하는 장치(동결·봉인·1회 측정, git 훅, CI)는 [docs/HARNESS.md](docs/HARNESS.md). (팀원용 안내는 README의 역할별 표 — HANDOFF는 AI 담당 전용.)
 
 ## v2 범위 (v1과 다른 점 — 아래 본문보다 우선)
 
@@ -36,6 +36,8 @@
 - 미탐 최소화 우선. Stage 0과 Stage 1 중 하나만 잡아도 후보. 정밀도는 Stage 2와 검수 UI가 회복한다.
 - 마스킹은 단색 박스만. 블러·모자이크 금지(복원 공격). 내보내기는 새 캔버스에 재인코딩.
 - 무저장: 이미지와 OCR 텍스트를 디스크·로그에 남기지 않는다. 로그에는 유형·개수·지연만.
+  - 예외는 평가 도구 하나: `eval.evalset --ocr-cache`는 **가짜 값만 든 평가셋**의 OCR 줄을 JSON으로 저장한다(비교 실험이 같은 OCR을 쓰게). git이 무시하는 `out/`이나 저장소 밖에만 쓰고(추적 경로면 실행을 거부한다), 실제 사용자 화면에는 쓰지 않는다. 서버·CLI `mask`에는 캐시가 없다.
+    같은 도구의 `--out`(값별 TSV — 정답 글자와 그 자리의 OCR 글자, 미탐·오탐을 사람이 나눌 때)도 같은 규칙이다: 무시 경로에만, 추적 경로면 거부.
 - 테스트·예제·합성 데이터의 시크릿과 개인정보는 전부 가짜 값만 쓴다(`pixelclean/data/synth/fakes.py`가 런타임 생성). 실제 키를 코드나 픽스처에 넣지 않는다.
 - 평가용 데이터(KDPII, SPY, 평가셋 500장)는 학습에 절대 섞지 않는다 — `pixelclean/data/loaders.check_role`이 코드로 막는다.
 
@@ -43,6 +45,9 @@
 
 ```
 .venv/Scripts/python -m pytest -q                              # 단위 테스트 (OCR·GPU 불필요)
+.venv/Scripts/python scripts/harness.py status                 # 하네스 상태: 동결·git 훅·이미 잰 봉인 세트 (docs/HARNESS.md)
+.venv/Scripts/python scripts/harness.py redteam --set R1 --dir redteam/R1/real   # 봉인(레드팀) 세트 1회 평가 — 동결판으로만, 같은 구성은 한 번만
+.venv/Scripts/python scripts/make_bench_rulebook.py --out evalset/bench_v2 --seed 31201   # 룰북 기준 잡음 벤치마크(개발용; 확인용은 bench_v2h·31202, 끝에 한 번만) → evalset으로 평가 → scripts/bench_report.py --dir … --dump … [--base …]
 .venv/Scripts/python -m pixelclean.eval.ablation --n 300 --noise 0.03   # 텍스트 레벨 ablation 표
 .venv/Scripts/python -m pixelclean.eval.e2e --n 50             # 렌더→OCR→탐지 E2E (Edge + RapidOCR 필요)
 .venv/Scripts/python -m pixelclean.data.synth.build --n 5000 --out data/synth_v1.jsonl
@@ -51,6 +56,7 @@ PIXELCLEAN_MSR_WINDOWS=<창 폴더> .venv/Scripts/python -m pixelclean.detect.fi
 .venv/Scripts/python -m pixelclean.cli mask shot.png               # 서버 없이 이미지 하나 가리기 (scan = 박스 JSON)
 .venv/Scripts/python -m pixelclean.detect.filter.train         # Stage 2 합성 전용 비교군 → models/stage2_synth_only.txt
 .venv/Scripts/python -m pixelclean.eval.msr --split test       # MSR 2026 벤치마크 — PIXELCLEAN_MSR_DIR 필요(저장소 밖)
+.venv/Scripts/python -m pixelclean.eval.evalset --dir evalset/v4dev --split all --dump out/v4dev.jsonl --ocr-cache out/v4dev_ko.json   # 실화면 평가: 미탐(구간)·OCR 기준 미탐·OCR 통계·지연
 .venv/Scripts/python -m pixelclean.detect.model.train --train data/synth_v1.jsonl   # Stage 1 (GPU 권장)
 .venv/Scripts/python -m uvicorn pixelclean.server.app:app --port 8000
 # 프론트는 frontend/ 에 담당자가 새로 만든다(docs/FRONTEND_REQUEST.md). 개발 프록시 /api → :8000
@@ -61,7 +67,17 @@ PIXELCLEAN_MSR_WINDOWS=<창 폴더> .venv/Scripts/python -m pixelclean.detect.fi
 `PIXELCLEAN_MSR_DIR`(MSR 2026 벤치마크 Data 폴더 — 실제 유출 값이 있어 저장소 밖에 두고 값은 출력하지 않는다),
 `PIXELCLEAN_STAGE2_CROSS`(Stage 2 cross-encoder 디렉터리 — 켜면 진위 판별을 LightGBM 대신 이 모델이 한다. MSR test F1 0.914).
 `PIXELCLEAN_MSR_WINDOWS`(MSR 창 파일 폴더 — `python -m pixelclean.data.msr_windows`로 원본 CSV에서 생성. 저장소 밖, 값 출력 금지),
-`PIXELCLEAN_OCR_THREADS`(OCR 추론 스레드, 기본 4 — 노트북 하이브리드 CPU에서 모든 코어보다 약 20% 빠름. 0 이하면 엔진 기본값).
+`PIXELCLEAN_SCOPE`(mvp(기본) = 개발 시크릿만 낸다 | all = 개인정보 박스도. 합성 평가(ablation·e2e)는 코드에서 all을 쓴다),
+`PIXELCLEAN_OCR_THREADS`(OCR 추론 스레드, 기본 4 — 노트북 하이브리드 CPU에서 모든 코어보다 약 20% 빠름. 0 이하면 엔진 기본값),
+`PIXELCLEAN_ALLOW_NO_STAGE2`(1이면 판별기 모델 없이도 서버를 띄운다 — 기본은 모델이 없으면 기동 실패, 2026-12-01),
+`PIXELCLEAN_TIMEOUT_S`(서버의 요청 한 건 분석 제한, 기본 30초 — 분석을 작업 프로세스에서 돌리고 넘기면 죽인 뒤 504. 0 이하면 제한 없이 서버 프로세스 안에서, `server/worker.py`).
+
+**탐지 코드를 고칠 때**: [docs/RULEBOOK_TRACE.md](docs/RULEBOOK_TRACE.md)에서 그 수정이 지키게 할 룰북 행을 먼저 찾는다. 행이 없으면 코드가 아니라
+룰북 안건이다. `tests/test_rulebook.py`(룰북 대조)가 깨지면 룰북을 어긴 것이다. 무엇을 고칠지는 평가의 "미탐 단계"와 잡음 벤치마크로 정한다.
+지금 판은 rules-v3.13.1이다(동결 태그 `freeze/rules-v3.13.1`) — rules-v3.12에 김용재의 rules-v3.9(OCR 잡음 뷰 `detect/canon.py`, PEM 영역 박스, PIN 등)를 합친
+rules-v3.13([docs/MERGE_v3.13.md](docs/MERGE_v3.13.md))에 판별기 모델 경로 수정과 확인 알림(`pixelclean/review.py`)을 더한 판이다. 가림 결과는 v3.13과 같다(MODEL_CARD §3-10).
+새 OCR 잡음 대응은 규칙 정규식이 아니라 `detect/canon.py`에 넣는다. 방식은 [docs/PLAN_v3.12.md](docs/PLAN_v3.12.md)를 따른다: 풀 문제와 통과 기준을 먼저 적어 커밋하고, 문제마다 따로 넣고 따로 재고,
+기준을 못 넘으면 빼고, 확인용 세트는 끝에 한 번만 잰다. 결과를 보고 규칙을 덧붙이는 식으로 하지 않는다([docs/REPORT_v3.12.md](docs/REPORT_v3.12.md)).
 
 ## 구조 (저장소 루트 = 이 폴더, Python 패키지 = `pixelclean/`, 프론트 = `frontend/`(담당자 신규 작성, 비어 있음), 평가셋 = `evalset/`(git 제외), 테스트 = `tests/`)
 

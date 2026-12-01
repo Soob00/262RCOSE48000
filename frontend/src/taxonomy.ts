@@ -23,6 +23,7 @@ const TYPES: Record<string, TypeInfo> = {
   employee_id: { label: '사번·식별번호', group: 'pii', color: '#818cf8' },
   placeholder: { label: '더미 값', group: 'aux', color: '#9ca3af' },
   hash_or_id: { label: '해시·ID', group: 'aux', color: '#6b7280' },
+  share_link: { label: '공유 링크', group: 'aux', color: '#94a3b8' }, // 라벨 전용(택소노미 클래스 아님) — D4 정답, docs/REDTEAM_GUIDE.md
   manual: { label: '수동 추가', group: 'manual', color: '#16a34a' }, // 프론트 전용 — 사용자가 드래그로 추가한 박스
 }
 

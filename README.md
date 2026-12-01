@@ -37,7 +37,7 @@ python -m venv .venv
 - **실제 키·비밀번호·개인정보를 코드·테스트·이미지·git에 넣지 않는다.** 가짜 값은 `python -c "from pixelclean.data.synth.fakes import Fakes; f=Fakes(); print(f.github_pat(), f.password())"`.
 - 마스킹은 단색 박스만(블러·모자이크 금지). 내보내기는 새 캔버스에 재인코딩. 이미지·OCR 텍스트는 어디에도 저장하지 않는다.
 - 평가용 데이터(실제 평가셋 등)는 학습에 쓰지 않는다 — 코드가 막는다(`pixelclean/data/loaders.check_role`).
-- 커밋 전 `pytest -q` 통과.
+- 커밋 전 `pytest -q` 통과. 클론한 뒤 한 번 `git config core.hooksPath scripts/githooks`를 실행하면 커밋할 때 자동으로 돈다(동결·커밋 금지 파일 검사 포함, [docs/HARNESS.md](docs/HARNESS.md)).
 
 ## 폴더
 

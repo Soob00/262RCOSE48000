@@ -66,6 +66,36 @@ class Fakes:
         w = w.capitalize() if self.r.random() < 0.4 else w
         return f"{w}{self.r.choice(('', '_', '@'))}{self.r.randint(1, 2030)}{self.r.choice(('!', '!!', '#', '$', '', '*'))}"
 
+    # 레드팀은 이 생성기를 안 쓰고 값을 직접 만든다 → 학습 값 분포를 넓히는 *_any. 기존 메서드는 그대로 둬서 기존 합성 출력이 안 바뀐다
+    def password_any(self) -> str:
+        """단어형(password) · 무작위 · 한글 자판 영타 · 문장형 · 숫자만을 섞는다."""
+        p = self.r.random()
+        if p < 0.35:
+            return self.password()
+        if p < 0.55:
+            return self._s(ALNUM + "!@#$%^&*", self.r.randint(8, 16))
+        if p < 0.75:  # 안녕·사랑·한글·비밀·서울·고양이·하늘·바다
+            w = self.r.choice(("dkssud", "tkfkd", "gksrmf", "qlalf", "tjdnf", "rhdiddl", "gksmf", "qkek"))
+            return f"{w}{self.r.randint(0, 9999)}{self.r.choice(('', '!', '@', '#'))}"
+        if p < 0.9:
+            a, b = self.r.sample(("i", "love", "my", "happy", "blue", "cat", "seoul", "coffee", "sunny", "mango"), 2)
+            return f"{a}{b.capitalize()}{self.r.randint(1990, 2026)}{self.r.choice(('!', '', '.'))}"
+        return self._s(string.digits, self.r.choice((4, 6, 8)))
+
+    def api_key_any(self) -> str:
+        p = self.r.random()
+        if p < 0.2:
+            return "sk-proj-" + self._s(ALNUM + "-_", 64)
+        return self.r.choice((self.aws_access_key, self.stripe_key, self.google_api_key, self.generic_hex_key))()
+
+    def token_any(self) -> str:
+        p = self.r.random()
+        if p < 0.15:
+            return "glpat-" + self._s(ALNUM + "-_", 20)
+        if p < 0.3:
+            return "npm_" + self._s(ALNUM, 36)
+        return self.r.choice((self.github_pat, self.slack_token, self.jwt, self.bearer_token))()
+
     def connection_string(self) -> str:
         scheme = self.r.choice(("postgresql", "mysql", "mongodb+srv", "redis", "amqp"))
         host = self.r.choice(("db.internal", "10.0.3.17", "prod-db.cluster.local", "cache.svc"))

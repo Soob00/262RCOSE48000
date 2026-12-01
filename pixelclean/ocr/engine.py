@@ -1,6 +1,7 @@
 """OCR 엔진 추상화. 엔진은 RGB ndarray를 받아 TextLine 리스트를 돌려주기만 하면 된다."""
 from __future__ import annotations
 
+import os
 from typing import Protocol
 
 import numpy as np
@@ -30,8 +31,9 @@ def run_ocr(engine: OcrEngine, image: np.ndarray) -> list[TextLine]:
     ) for l in lines]
 
 
-def load_engine(name: str = "auto") -> OcrEngine:
-    """auto: PaddleOCR 시도 후 실패하면 RapidOCR (계획서 체크포인트 1의 폴백 규칙)."""
+def load_engine(name: str | None = None) -> OcrEngine:
+    """auto: PaddleOCR 시도 후 실패하면 RapidOCR (계획서 체크포인트 1의 폴백 규칙). 이름을 안 주면 PIXELCLEAN_OCR(기본 auto)."""
+    name = name or os.environ.get("PIXELCLEAN_OCR", "auto")
     if name in ("auto", "paddle"):
         try:
             from pixelclean.ocr.paddle import PaddleEngine
@@ -39,5 +41,7 @@ def load_engine(name: str = "auto") -> OcrEngine:
         except Exception:
             if name == "paddle":
                 raise
+    if name not in ("auto", "rapid"):
+        raise ValueError(f"모르는 OCR 엔진: {name} (auto | paddle | rapid)")
     from pixelclean.ocr.rapid import RapidEngine
     return RapidEngine()

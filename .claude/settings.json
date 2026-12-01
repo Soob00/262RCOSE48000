@@ -1,0 +1,40 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./redteam/**)",
+      "Read(./.env)"
+    ],
+    "ask": [
+      "Bash(git push*)",
+      "PowerShell(git push*)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "bash",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/scripts/py.sh\" \"$CLAUDE_PROJECT_DIR/scripts/harness.py\" status --hook",
+            "timeout": 20,
+            "statusMessage": "하네스 상태 확인"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell|Read|Grep|Glob",
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "bash",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/scripts/py.sh\" \"$CLAUDE_PROJECT_DIR/scripts/harness.py\" pretool",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

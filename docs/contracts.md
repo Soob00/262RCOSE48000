@@ -1,4 +1,4 @@
-# 파트 간 계약 (schema_version 1.1)
+# 파트 간 계약 (schema_version 1.3)
 
 모델(AI-A·AI-B) · 백엔드 · 프론트엔드가 주고받는 것의 단일 기준 문서. 여기를 바꾸면 `schema_version`을 올린다.
 
@@ -36,19 +36,35 @@
 ### `POST /detect` (multipart: `image`, `preset`, `mode`)
 ```json
 {
-  "schema_version": "1.1",
-  "model_version": "rules-only",
+  "schema_version": "1.3",
+  "model_version": "rules-v3.13.1+stage2-…",
   "boxes": [
     {"id": "b0", "span_id": "s0", "type": "token", "confidence": 0.95, "box": [x, y, w, h],
-     "source": "rule", "masked_by_default": true}
+     "source": "rule", "masked_by_default": true, "reason": null}
   ],
   "latency_ms": {"ocr": 0, "detect": 0, "total": 0},
-  "image_size": [width, height]
+  "image_size": [width, height],
+  "review": [{"box": [x, y, w, h], "reason": "low_ocr_confidence"}]
 }
 ```
+- `review` (1.3): **가리지는 않았지만 사용자가 직접 확인해야 할 곳.** OCR이 흐리거나 작은 글씨를 자신 없게 읽은 줄이다(`pixelclean/review.py` —
+  영숫자 6자 이상인 줄 중 OCR 신뢰도 < 0.80, 또는 줄 높이 ≤ 13px이고 < 0.93). 이런 화면에서는 탐지가 값을 놓칠 수 있다(rules-v3.13의 레드팀
+  실사용 미탐 16건 중 14건이 이 영역 안 — 사후 수치). 빈 목록이면 알림 없음. **프론트는 영역을 가리지 말고 테두리로 표시하고
+  "글자가 흐리거나 작아 시크릿을 놓쳤을 수 있습니다 — 이 부분을 직접 확인하세요"라고 안내한다.** 미탐 없는 화면에서 뜨는 비율은
+  기존 평가셋 2%, 잡음 벤치마크 7%, 레드팀 11%였다. 1.2 클라이언트는 무시해도 동작이 같다.
 - `span_id`: 줄바꿈으로 나뉜 한 스팬의 박스들은 같은 `span_id`를 갖는다. **프론트는 마스킹 켜기/끄기를 `span_id` 단위로 한다.**
 - `source`: `rule | model | both`.
-- 에러: non-2xx + `{"detail": "..."}`. 413(용량·해상도), 400(디코드 실패), 422(파라미터).
+- 개인 키(`private_key`)는 줄 박스에 더해 줄 사이의 틈까지 덮는 영역 박스가 겹쳐서 온다(rules-v3.13 — OCR이 못 읽은 짧은 꼬리 줄을 덮는다).
+  `span_id`가 채워지기 전까지 프론트는 서로 겹치는 `private_key` 박스를 한 덩어리로 켜고 끈다.
+- `reason` (1.2, 선택): 박스의 근거. 룰북 v3.8.1.
+  - `needs_review`: D3. 비밀번호 자리 값을 판별기가 확률만 보고 예시값·해시로 봤다. **가린 상태(`masked_by_default: true`)로 오고, 프론트는 확실한 박스와 다르게(점선·"확인 필요" 배지) 보여 준다.**
+  - `share_link`: D4. 문서 공유 링크(Google Docs·Sheets·Slides·Forms·Drive). 타입은 `hash_or_id`(회색, 안 가림)이고, 프론트는 표시명을 "공유 링크"로 바꾼다.
+  - `null`: 근거 표시 없음. 1.1 클라이언트는 이 필드를 무시해도 동작이 같다.
+- 범위: 서버는 `PIXELCLEAN_SCOPE`(`mvp` 기본 = 개발 시크릿만, `all` = 개인정보 포함)에 따라 개인정보 박스를 낸다. `/health`의 `scope`로 확인한다.
+- 에러: non-2xx + `{"detail": "..."}`. 413(용량·해상도), 400(디코드 실패), 422(파라미터), 504(분석 시간 초과), 500(분석 중 오류).
+- 시간 제한: 분석(OCR·탐지)은 별도 작업 프로세스에서 돌고, `PIXELCLEAN_TIMEOUT_S`(기본 30초)를 넘기면 서버가 그 프로세스를 죽이고
+  **504**를 낸 뒤 새로 띄운다. 다음 요청은 모델이 다시 올라올 때까지 3~5초 더 걸린다. 프론트는 504를 "분석이 너무 오래 걸립니다 —
+  화면을 잘라서 다시 시도" 정도로 안내한다. 지금 값은 `/health`의 `timeout_s`(0 = 제한 없음, 서버 프로세스 안에서 실행).
 
 ### `POST /eval/batch` (multipart: `images[]`, `preset`, `mode`)
 파일명별 `/detect` 결과와 지연 p50/p95. 평가 전용.
@@ -62,7 +78,7 @@
 `unmasked`/`deleted`는 오탐 신호, `manual_added`는 미탐 신호다.
 
 ### `GET /health`
-`{"ok": true, "ocr": "...", "stage1": false, "schema_version": "1.1", "model_version": "..."}`
+`{"ok": true, "ocr": "...", "stage1": false, "model_version": "...", "scope": "mvp"}`
 
 ## 3. 프리셋 (AI-A 소유 → 백엔드)
 
@@ -108,12 +124,13 @@ JSONL, 한 줄 = 한 화면:
 - `screen_kind`: `terminal | ide | devtools | error_page | chat | admin | other`
 - `conditions`: `dark`, `wrapped`(줄바꿈 분리), `occluded`(부분 가림), `recompressed`
 - `text`: 주석자가 넣은 가짜 원문 값. "OCR 오류 시크릿 재현율"을 재는 데 필요하다. 평가셋은 가짜 값이므로 저장해도 된다.
-- 규칙 상세는 `docs/labeling_guide.md`.
+- 규칙 상세는 `docs/RULEBOOK_v3.8.1.pdf`(무엇을 가리나)와 `docs/REDTEAM_GUIDE.md` 4절(박스 범위·타입).
 - 평가셋은 git에 넣지 않는다(`/evalset/` ignore). 비공개 드라이브에 둔다.
 
 ## 7. 실험 기록
 
 `runs.jsonl`(git ignore)에 평가 실행마다 한 줄: `time`, `git_commit`, `model_version`, `dataset`, `mode`, `preset`, `metrics`.
+`eval.evalset`은 여기에 `dir`(평가 폴더), `labels_sha256`(라벨 JSON 해시), `scope`, `ocr`(엔진·인식 언어·캐시 사용 장수), `ocr_stats`, `latency`를 더 적는다.
 발표 수치는 반드시 이 파일의 한 줄로 추적 가능해야 한다.
 
 ## 8. 로그 허용 목록 (백엔드)

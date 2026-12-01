@@ -1,0 +1,12 @@
+{
+  "freeze_tag": "freeze/rules-v3.13.1",
+  "version_file": "pixelclean/detect/rules/__init__.py",
+  "frozen_paths": ["pixelclean/detect", "pixelclean/blocks", "pixelclean/ocr", "models"],
+  "sealed_patterns": ["redteam/", "redteam_200_labeled", "redteam_v3_labeled"],
+  "sealed_allowed": [
+    "pixelclean.eval.evalset", "pixelclean.eval.redteam_check", "pixelclean.eval.agreement", "harness.py redteam",
+    "unzip -l", "unzip -Z", "certutil -hashfile", "sha256sum", "git commit"
+  ],
+  "never_commit": ["redteam/", "out/", "data/", "runs.jsonl", ".env"],
+  "eval_out": "out/rt_eval"
+}

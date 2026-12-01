@@ -206,3 +206,117 @@ def test_evalset_label_ignores_short_fragment_matches_when_value_is_whole_on_a_l
              TextLine(text='"""Transform and replace netloc', box=(0, 80, 310, 20))]
     boxes = label_image(lines, {"v0": [("password", "sarang59")]})
     assert len(boxes) == 1 and boxes[0]["box"][1] == 0
+
+
+def test_agreement_verdicts():
+    from pixelclean.eval.agreement import compare
+    sp = lambda typ, *boxes: {"type": typ, "text": "x", "boxes": list(boxes)}
+    a = [sp("api_key", (0, 0, 100, 10)), sp("password", (0, 20, 50, 10)), sp("token", (0, 40, 50, 10))]
+    b = [sp("api_key", (0, 0, 100, 10)), sp("password", (0, 20, 20, 10)), sp("hash_or_id", (0, 40, 50, 10)),
+         sp("password", (0, 60, 10, 10))]
+    assert sorted(v for v, _, _ in compare(a, b)) == sorted(["일치", "범위 다름", "타입 다름", "B만"])
+
+
+def test_redteam_check_flags_missing_and_mismatched_labels(tmp_path):
+    import json
+    from pixelclean.eval.redteam_check import check
+    box = lambda sid, typ, text: {"id": sid, "span_id": sid, "type": typ, "box": [0, 0, 10, 10], "text": text}
+    (tmp_path / "rtA_001.png").write_bytes(b"")
+    (tmp_path / "rtA_001.json").write_text(json.dumps({"image": {"file": "rtA_001.png"}, "boxes": [
+        box("s0", "password", "Qw8!x"), box("s1", "token", "abc def"), box("s2", "api_key", "extra"),
+        box("s3", "email", "a@b.c")]}), encoding="utf-8")
+    (tmp_path / "rtA_002.png").write_bytes(b"")
+    (tmp_path / "values.tsv").write_text("file\ttype\tvalue\nrtA_001.png\tpassword\tQw8!x\n"
+                                         "rtA_001.png\tapi_key\tabcdef\nrtA_001.png\ttoken\tmissing1\n", encoding="utf-8")
+    got = check(tmp_path)
+    assert any("rtA_002.png: 라벨 JSON 없음" in p for p in got)
+    assert any("타입 다름" in p and "abcdef" in p for p in got)      # 공백 무시하고 맞춘 뒤 타입 비교
+    assert any("넣었는데 라벨 없음" in p and "missing1" in p for p in got)
+    assert any("값 목록에 없는 가림 라벨" in p and "extra" in p for p in got)
+    assert any("허용 밖 타입 email" in p for p in got)
+    assert not any("Qw8!x" in p for p in got)
+
+
+def test_wilson_interval_and_substring_edit_distance():
+    from pixelclean.eval.metrics import masked_area, substring_edit_distance, wilson
+    lo, hi = wilson(0, 107)
+    assert lo == 0.0 and 0.03 < hi < 0.04
+    lo, hi = wilson(1, 13)
+    assert lo < 0.02 and hi > 0.33
+    assert substring_edit_distance("ghp_abc", "token=ghp_abc;") == 0
+    assert substring_edit_distance("ghp_abc", "token=ghp abc;") == 1
+    assert substring_edit_distance("ghp_abc", "token=ghpabc;") == 1      # 탈락
+    assert substring_edit_distance("ghp_abc", "token=ghp__abc;") == 1     # 삽입
+    assert substring_edit_distance("abcdef", "xxabXdYfxx") == 2
+    assert substring_edit_distance("abc", "") == 3
+    assert substring_edit_distance("비번abc", "값 비번abd") == 1
+    assert masked_area((10, 10), [(0, 0, 5, 10)]) == (0.5, 0.5)
+    assert masked_area((10, 10), [(0, 0, 5, 10)], keep=[(0, 0, 5, 5)]) == (0.5, 0.25)
+    assert masked_area((10, 10), [(-5, 0, 3, 10), (8, -4, 9, 2)]) == (0.0, 0.0)   # 화면 밖 박스가 줄 전체로 번지지 않는다
+    assert masked_area((10, 10), [(-2, 0, 4, 10)]) == (0.2, 0.2)
+
+
+def test_ocr_read_joins_wrapped_value_and_counts_errors():
+    from pixelclean.eval.evalset import ocr_read
+    from pixelclean.schema import TextLine
+    lines = [TextLine(text="TOKEN=abcd", box=(0, 0, 100, 10)), TextLine(text="efgh", box=(0, 12, 40, 10)),
+             TextLine(text="other", box=(0, 50, 40, 10))]
+    wrapped = [{"box": [60, 0, 40, 10], "text": "abcdefgh"}, {"box": [0, 12, 40, 10], "text": "abcdefgh"}]
+    assert ocr_read(lines, wrapped) == (True, True, 0, 8)
+    assert ocr_read(lines, [{"box": [60, 0, 40, 10], "text": "abcd"}])[:2] == (True, True)
+    assert ocr_read(lines, [{"box": [60, 0, 40, 10], "text": "abXd"}])[1:3] == (False, 1)
+    assert ocr_read(lines, [{"box": [0, 80, 40, 10], "text": "zzzz"}]) == (False, False, 4, 4)
+    assert ocr_read(lines, [{"box": [60, 0, 40, 10], "text": "  "}]) is None   # 빈 값은 OCR 통계에 넣지 않는다
+
+
+def test_ocr_read_keeps_repeated_pem_lines_and_row_order():
+    from pixelclean.eval.evalset import ocr_read
+    from pixelclean.schema import TextLine
+    # PEM처럼 줄마다 라벨한 값: 두 줄의 글자가 같아도 지우지 않는다 (A, B, B, C)
+    pem = [TextLine(text=t, box=(0, 12 * i, 40, 10)) for i, t in enumerate(["AAAA", "BBBB", "BBBB", "CCCC"])]
+    gold = [{"box": [0, 12 * i, 40, 10], "text": t} for i, t in enumerate(["AAAA", "BBBB", "BBBB", "CCCC"])]
+    assert ocr_read(pem, gold) == (True, True, 0, 16)
+    # 같은 행의 두 조각이 1px 어긋나도 왼쪽부터 잇는다
+    row = [TextLine(text="5678", box=(50, 0, 40, 10)), TextLine(text="KEY=1234", box=(0, 1, 50, 10))]
+    assert ocr_read(row, [{"box": [30, 0, 60, 10], "text": "12345678"}])[:3] == (True, True, 0)
+
+
+def test_ocr_cache_roundtrip_rejects_other_config(tmp_path):
+    import pytest
+    from pixelclean.eval.evalset import load_cache, save_cache
+    from pixelclean.schema import TextLine
+    path = tmp_path / "c.json"
+    save_cache(path, {"rec_lang": "korean", "det_limit": "0", "engine": "rapid[korean]"},
+               {"abc": [TextLine(text="x", box=(0, 0, 1, 1), char_boxes=[(0.0, 1.0)])]})
+    meta, lines = load_cache(path, {"rec_lang": "korean", "det_limit": "0"})
+    assert meta["engine"] == "rapid[korean]" and lines["abc"][0].char_boxes == [(0.0, 1.0)]
+    with pytest.raises(SystemExit):
+        load_cache(path, {"rec_lang": "en", "det_limit": "0"})
+
+
+def test_load_engine_reads_env_and_rejects_unknown_names(monkeypatch):
+    import pytest
+    from pixelclean.ocr.engine import load_engine
+    monkeypatch.setenv("PIXELCLEAN_OCR", "tesseract")
+    with pytest.raises(ValueError):
+        load_engine()               # 이름을 안 주면 환경변수를 따른다 — 예전에는 조용히 auto로 떴다
+    with pytest.raises(ValueError):
+        load_engine("nope")
+
+
+def test_redteam_check_counts_duplicate_values_and_surplus_pem(tmp_path):
+    import json
+    from pixelclean.eval.redteam_check import check
+    box = lambda sid, typ, text: {"id": sid, "span_id": sid, "type": typ, "box": [0, 0, 10, 10], "text": text}
+    for stem, boxes in (("a", [box("s0", "password", "Qw8!x")]),                                  # 두 번 넣고 한 곳만 라벨
+                        ("b", [box("s0", "password", "Qw8!y"), box("s1", "password", "Qw8!y")]),  # 두 번 넣고 둘 다 라벨
+                        ("c", [box("s0", "private_key", "MIIE"), box("s1", "private_key", "MIIF")])):  # 키 하나에 스팬 둘
+        (tmp_path / f"{stem}.png").write_bytes(b"")
+        (tmp_path / f"{stem}.json").write_text(json.dumps({"image": {"file": f"{stem}.png"}, "boxes": boxes}), encoding="utf-8")
+    (tmp_path / "values.tsv").write_text("file\ttype\tvalue\na.png\tpassword\tQw8!x\na.png\tpassword\tQw8!x\n"
+                                         "b.png\tpassword\tQw8!y\nb.png\tpassword\tQw8!y\nc.png\tprivate_key\tPEM\n",
+                                         encoding="utf-8")
+    got = check(tmp_path)
+    assert [p for p in got if p.startswith("a.png")] == ["a.png: 넣었는데 라벨 없음 — password Qw8!x"]
+    assert not [p for p in got if p.startswith("b.png")]
+    assert [p for p in got if p.startswith("c.png")] == ["c.png: 값 목록에 없는 private_key 라벨 1개"]

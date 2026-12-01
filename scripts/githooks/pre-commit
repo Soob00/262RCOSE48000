@@ -1,0 +1,5 @@
+#!/bin/sh
+# 켜기(클론마다 한 번): git config core.hooksPath scripts/githooks
+# 하는 일: 동결 위반·커밋 금지 파일을 막고, 파이썬 파일이 바뀌었으면 테스트를 돌린다 (scripts/harness.py pre-commit)
+root=$(git rev-parse --show-toplevel)
+exec sh "$root/scripts/py.sh" "$root/scripts/harness.py" pre-commit
