@@ -10,7 +10,7 @@ from pixelclean.detect.rules.structural import find_structural_candidates
 from pixelclean.schema import Span
 
 # 후보 생성 규칙·줄바꿈 잇기·판별 보정의 버전. 응답·로그의 model_version 앞에 붙는다(판별기 가중치와 따로 바뀐다)
-RULES_VERSION = "rules-v3.13"
+RULES_VERSION = "rules-v3.13.1"
 
 # OCR은 "-----"를 "-"나 "—"로 줄여 읽고, 점으로도 읽는다(`.....BEGIN`, `KEY-..-` — 레드팀 R2). 'I'를 빠뜨리기도 한다(`PRVATE`) (rules-v3.9)
 _DASH = r"[-–—_~.]+"
