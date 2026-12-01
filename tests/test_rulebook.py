@@ -1,5 +1,5 @@
-"""룰북 대조 테스트: 탐지 룰북 v3.8.1(docs/RULEBOOK_v3.8.1_detect.pdf — 마스킹 룰북 v3.8.1 + 결정 D1~D4를 표로 합친 것)의
-문장마다 사례를 두고, 코드가 그 문장대로 하는지 본다. 탐지 코드를 고쳤는데 여기가 깨지면 룰북을 어긴 것이다 —
+"""룰북 대조 테스트: 탐지 룰북 v3.8.1(docs/RULEBOOK_v3.8.1_detect.pdf — 마스킹 룰북 v3.8.1 + 결정 D1~D4를 표로 합친 것,
+2026-12-01에 PIN 행 D5 추가)의 문장마다 사례를 두고, 코드가 그 문장대로 하는지 본다. 탐지 코드를 고쳤는데 여기가 깨지면 룰북을 어긴 것이다 —
 룰북을 바꾸기로 정한 것이 아니라면 코드를 되돌린다. 사례 이름의 앞머리가 룰북 표의 행이다.
 
 기대값: mask(가림) · exact(가림 + 범위가 정확히 그 글자) · review(가림 + 확인 필요) · gray(가리지 않음: 회색 또는 표시 없음)
@@ -128,6 +128,16 @@ doc = "https://docs.google.com/document/d/" + f._s(ALNUM + "-_", 44) + "/edit"
 case(G + " D4", "공유 링크는 회색 + 근거", f"회의록 {doc} 참고", doc, "share")
 st = f._s(ALNUM, 40)
 case(G + " D4", "공유 링크 속 토큰 파라미터는 가림", f"{doc}?usp=sharing&token={st}", st, "mask")
+
+# ---- PIN (D5, 2026-12-01 추가 — docs/DECISIONS_2026-12-01.md) ----
+N = "PIN D5"
+case(N, "디버거 PIN (묶음)", "* Debugger PIN: 482-913-207", "482-913-207", "exact")
+case(N, "--pin 플래그", "softhsm2-util --init-token --slot 0 --pin 5172 --so-pin 9364", "5172", "exact")
+case(N, "--so-pin 플래그", "softhsm2-util --init-token --slot 0 --pin 5172 --so-pin 9364", "9364", "exact")
+case(N, "한글 문장 속 PIN", "배포 승인 PIN 381946 입니다", "381946", "exact")
+case(N, "GPIO 핀 번호는 아님", "LED_PIN = 13", "13", "gray")
+case(N, "pinMode 호출은 아님", "pinMode(7, OUTPUT);", "7", "gray")
+case(N, "버전 고정 문장은 아님", "pin the version to 2024 before the release", "2024", "gray")
 
 # ---- 개인정보 범위 ----
 S = "개인정보 범위"

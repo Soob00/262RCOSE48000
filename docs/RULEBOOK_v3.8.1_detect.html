@@ -63,8 +63,8 @@
 
 <header>
   <h1>PixelClean 탐지 룰북 <span>v3.8.1</span></h1>
-  <div class="meta">Soob00/pixelclean · 코드 <code>rules-v3.8.1</code> <code>ce6a621</code><br>
-    2026-11-06 확정 (결정 D1~D4) · v3.8 형식 정리 2026-11-30</div>
+  <div class="meta">Soob00/pixelclean · 코드 <code>rules-v3.13</code><br>
+    2026-11-06 확정 (결정 D1~D4) · <b>2026-12-01 PIN 행 추가 (D5)</b></div>
 </header>
 
 <div class="flow">
@@ -83,7 +83,7 @@
     <span class="b review">확인 필요</span>가리되 표시</div>
 </div>
 
-<h2 style="--sq: var(--red)">시크릿 <small>MVP 범위 · <span class="b d">D1</span>~<span class="b d">D4</span> 표시가 v3.8에서 달라진 곳</small></h2>
+<h2 style="--sq: var(--red)">시크릿 <small>MVP 범위 · <span class="b d">D1</span>~<span class="b d">D4</span> 표시가 v3.8에서 달라진 곳 · <span class="b d">D5</span>는 12-01 추가</small></h2>
 <table>
   <colgroup><col class="c1"><col class="c2"><col class="c3"><col class="c4"></colgroup>
   <tr><th>종류</th><th>가리는 것</th><th>방법</th><th>특이사항</th></tr>
@@ -102,10 +102,19 @@
     <td>키워드 뒤 자리 + 화면 배치 (키워드 오타 1~2자 허용)</td>
     <td>형식이 없어서 자리로 판단. 쿼리 <code>?token=</code>, SQL, .pgpass도 포함.<br>
       <span class="b d">D2</span>약한 값도 가림: <code>DB_PASSWORD=admin</code>, <code>DB_PASSWORD=1234</code> — 호스트가 없어 예시인지 알 수 없다.
-      분명한 비밀번호 키 + 적어 둔 값일 때, 4자부터 (코드의 <code>password = username</code>은 아님).<br>
+      분명한 비밀번호 키 + 적어 둔 값일 때, 4자부터 (코드의 <code>password = username</code>은 아님).
+      <code>비번 1234</code>·<code>-padmin</code>·표 열 같은 다른 자리도, 값이 키 이름과 같은 설정 줄(<code>password: password</code>)도.<br>
       <span class="b d">D3</span>판별기가 확률만 보고 예시값·해시로 내려도 가리고 <span class="b review">확인 필요</span>
       (<code>password: mypassword99</code>). 비밀번호 타입만.<br>
-      <span class="quiet">아직 못 잡음: <code>비번 1234</code>·<code>-padmin</code>(할당 꼴이 아닌 자리의 약한 값), <code>pw: abcd</code>, 값이 키 이름과 같은 <code>password: password</code></span></td>
+      <span class="quiet">아직 못 잡음: <code>pw: abcd</code>(짧은 키 + 소문자뿐인 값), 키·명령어가 틀리게 읽힌 줄의 약한 값</span></td>
+  </tr>
+  <tr>
+    <td>PIN <span class="b d">D5</span></td>
+    <td><code>pin</code> 바로 뒤 숫자 4~8자리, 또는 3~4자리 묶음 — <code>Debugger PIN: 482-913-207</code> ·
+      <code>--pin 5172</code> · <code>--so-pin</code> · <code>pin-value=</code>. 값만 가림</td>
+    <td>키워드 + 숫자 형식</td>
+    <td>디버거 PIN은 노출되면 서버에서 코드를 실행할 수 있다. GPIO 핀 번호(<code>LED_PIN = 13</code>, 1~3자리)·<code>pinMode(7, …)</code>·
+      <code>pin the version</code>은 아님. <span class="quiet"><code>pin</code> 없이 적힌 인증번호는 대상이 아님</span></td>
   </tr>
   <tr>
     <td>비밀번호<br>(채팅)</td>
@@ -195,14 +204,15 @@
     민감도(판별기 기준값): strict 0.20 · <b>balanced 0.40 (기본)</b> · relaxed 0.60
   </div>
   <div class="panel"><b class="t">코드 위치 <span class="quiet" style="font-weight:400">pixelclean/detect/</span></b>
-    시크릿 <code>rules/structural.py</code> · <code>rules/__init__.py</code><br>
+    시크릿 <code>rules/structural.py</code> · <code>rules/__init__.py</code> · OCR 잡음 <code>canon.py</code><br>
     개인정보 <code>rules/korean.py</code> · 판별 <code>filter/__init__.py</code><br>
     범위·공유 링크 <code>pipeline.py</code> · 정책 테스트 <code>tests/test_policy.py</code>
   </div>
 </div>
 
-<div class="foot">정책의 원문은 마스킹 룰북 v3.8.1(<code>docs/RULEBOOK_v3.8.1.pdf</code>)과 결정문(<code>docs/DECISIONS_2026-11-04.md</code>)이다. 코드 v3.8.2·v3.8.3은 이 룰북 그대로이고
-  버그만 고쳤다. v3.9·v3.10의 탐지 확장(약한 값 자리 확대, OCR 공백 관용 등)은 여기에 넣지 않았다 — <code>docs/MODEL_CARD.md</code> §3-6·3-7.</div>
+<div class="foot">정책의 원문은 마스킹 룰북 v3.8.1(<code>docs/RULEBOOK_v3.8.1.pdf</code>)과 결정문(<code>docs/DECISIONS_2026-11-04.md</code> D1~D4,
+  <code>docs/DECISIONS_2026-12-01.md</code> D5)이다. 코드는 rules-v3.13(v3.12와 v3.9를 합친 판, <code>docs/MERGE_v3.13.md</code>).
+  문장마다의 사례는 <code>tests/test_rulebook.py</code>, 코드와의 대응은 <code>docs/RULEBOOK_TRACE.md</code>.</div>
 
 </body>
 </html>

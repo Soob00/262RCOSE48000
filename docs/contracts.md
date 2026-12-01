@@ -48,6 +48,8 @@
 ```
 - `span_id`: 줄바꿈으로 나뉜 한 스팬의 박스들은 같은 `span_id`를 갖는다. **프론트는 마스킹 켜기/끄기를 `span_id` 단위로 한다.**
 - `source`: `rule | model | both`.
+- 개인 키(`private_key`)는 줄 박스에 더해 줄 사이의 틈까지 덮는 영역 박스가 겹쳐서 온다(rules-v3.13 — OCR이 못 읽은 짧은 꼬리 줄을 덮는다).
+  `span_id`가 채워지기 전까지 프론트는 서로 겹치는 `private_key` 박스를 한 덩어리로 켜고 끈다.
 - `reason` (1.2, 선택): 박스의 근거. 룰북 v3.8.1.
   - `needs_review`: D3. 비밀번호 자리 값을 판별기가 확률만 보고 예시값·해시로 봤다. **가린 상태(`masked_by_default: true`)로 오고, 프론트는 확실한 박스와 다르게(점선·"확인 필요" 배지) 보여 준다.**
   - `share_link`: D4. 문서 공유 링크(Google Docs·Sheets·Slides·Forms·Drive). 타입은 `hash_or_id`(회색, 안 가림)이고, 프론트는 표시명을 "공유 링크"로 바꾼다.

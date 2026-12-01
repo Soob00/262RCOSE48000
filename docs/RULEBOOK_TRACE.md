@@ -1,7 +1,8 @@
 # 룰북 ↔ 코드 ↔ 테스트 대응표
 
-기준: 탐지 룰북 v3.8.1([RULEBOOK_v3.8.1_detect.pdf](RULEBOOK_v3.8.1_detect.pdf) — 마스킹 룰북 v3.8.1과 결정 D1~D4를 탐지 룰북 v3.8의 표로 합친 것).
-정책의 원문은 [RULEBOOK_v3.8.1.pdf](RULEBOOK_v3.8.1.pdf)와 [DECISIONS_2026-11-04.md](DECISIONS_2026-11-04.md)다.
+기준: 탐지 룰북 v3.8.1([RULEBOOK_v3.8.1_detect.pdf](RULEBOOK_v3.8.1_detect.pdf) — 마스킹 룰북 v3.8.1과 결정 D1~D4를 탐지 룰북 v3.8의 표로 합친 것,
+2026-12-01에 PIN 행 D5 추가). 정책의 원문은 [RULEBOOK_v3.8.1.pdf](RULEBOOK_v3.8.1.pdf)와 [DECISIONS_2026-11-04.md](DECISIONS_2026-11-04.md)(D1~D4),
+[DECISIONS_2026-12-01.md](DECISIONS_2026-12-01.md)(D5)다.
 
 **쓰는 법.** 탐지 코드를 고칠 때는 아래 표에서 "이 수정이 어느 행을 지키게 하는가"를 먼저 찾는다.
 
@@ -31,6 +32,7 @@
 | 개인 키 — PEM 본문만 | `pem-block` — 머리줄·꼬리줄은 줄 단위로 빼고, 본문 줄 사이의 틈은 영역 박스로 덮는다(`_pem_fill`) | `rules/__init__.py::find_structural`·`find_pem_across_blocks`, `blocks/backmap.py::_pem_fill` | `test_rulebook.py` "개인 키", `test_stage0.py`, `test_p2_wrap.py`, `test_canon.py` |
 | SSH 키 지문 | `entropy`(해시 접두어 예외에서 `SHA256:`만 뺌) | `rules/entropy.py` | `test_rulebook.py` "SSH 키 지문" |
 | 무작위 토큰 — 16자 이상, 판별기 통과분만 | `entropy`, gitleaks `generic-api-key` | `rules/entropy.py`, `filter/__init__.py` | `test_data_eval.py` |
+| PIN D5 — `pin` 바로 뒤 숫자 4~8자리 또는 3~4자리 묶음 | `pin` (타입 password, 판별기는 예시값 여부만 본다) | `rules/__init__.py::_PIN`·`find_structural` | `test_rulebook.py` "PIN D5", `test_canon.py` |
 | 줄바꿈된 값 — 모든 줄에 박스 (6절) | `wrap-line` `wrap-rejoin` `conn-wrap` | `pipeline.py::extend_wrapped`·`continue_wrapped_lines`·`_rejoin_wrapped` | `test_extend.py`, `test_p1_ocr_noise.py`, `test_p4_weak_slots.py` |
 | 박스 여유 — 좌우 1글자, 위아래 10% (6절) | — | `blocks/backmap.py`(`PAD_CHARS`, `PAD_Y_RATIO`) | `test_blocks.py` |
 
@@ -50,13 +52,14 @@
 ## 룰북에 없는 것 — 팀이 정할 안건
 
 rules-v3.12는 룰북에 행이 없는 변경을 넣지 않았다([PLAN_v3.12.md](PLAN_v3.12.md) 원칙 1). rules-v3.13은 여기에 김용재의 rules-v3.9를
-합친 판이라([MERGE_v3.13.md](MERGE_v3.13.md)) 그쪽에서 정한 것 셋이 들어와 있다. **룰북에 행이 없으니 팀이 확정해 룰북에 한 줄씩 더해야 한다.**
+합친 판이라([MERGE_v3.13.md](MERGE_v3.13.md)) PIN 규칙이 행 없이 들어왔었다. 2026-12-01에 룰북에 넣었다(위 표의 D5, [DECISIONS_2026-12-01.md](DECISIONS_2026-12-01.md)).
 
-| 들어온 것 (rules-v3.9) | 코드 | 룰북과의 관계 |
-| --- | --- | --- |
-| PIN — `pin` 바로 뒤 숫자 4~8자리 또는 묶음(`Debugger PIN: 482-913-207`, `--pin 5172`) | `rules/__init__.py::_PIN` (`rule_id="pin"`, 타입 password) | 행이 없다. GPIO 핀 번호·`pinMode`·버전 고정은 제외 |
-| 일부 가려진 키 `sk_live_****…`도 키 이름 자리면 가린다 | `filter._keyed_slot` | "안 가리는 것 — 예시값 `****`"와 맞닿는다. 어디까지가 예시값이고 어디부터 일부 가린 실제 키인지 문구가 필요 |
-| 줄바꿈된 URL의 꼬리(포트·경로 조각)는 남아도 허용 | — (v3.12의 줄바꿈 잇기가 대부분 가린다) | 6절 "모든 줄에 박스"와 다르다. 코드는 6절을 따른다 |
+정하지 않은 것: **일부만 가려 적은 키**(`sk-****abcd`). 라벨 가이드는 "가림 + 애매"로 라벨하게 했고(REDTEAM_GUIDE 4절) 김용재도 가리는 쪽이지만,
+룰북에 문장이 없다.
+  코드의 지금 동작(실측 2026-12-01): 보이는 부분이 공급자 키 형식을 이루면(접두어 + 16자 이상) 그 부분은 가려진다. 별표가 다섯 개 넘게 이어지면
+  기존 룰북의 "예시값 `****`" 규칙(`filter._HARD_PLACEHOLDER`)이 먼저 걸려, 키 이름 뒤에서는 회색 표시(검수에서 켤 수 있다)가 되고
+  키 이름이 없는 문장 속에서는 후보 자체가 없다. 라벨 가이드의 임시 처리(가림)와 어긋나는 것은 이 "별표가 대부분인" 경우뿐이다.
+  이 경우까지 가리려면 "예시값 `****`" 문장과 코드를 같이 바꿔야 한다.
 
 아래는 앞선 실험판(v3.9~v3.11.1, 조수빈 쪽)에 있었고 v3.12에서 **뺀** 것이다. 넣으려면 룰북에 한 줄을 먼저 더하고, 벤치마크에 그 행의 사례를 넣은 뒤 잰다.
 
@@ -73,7 +76,7 @@ v3.12에서 뺐던 "키 칸과 값 칸이 붙어 읽힌 줄, `=`를 `-`로 읽�
 
 ## 룰북에 있는데 코드가 못 하는 것
 
-글자만 넣는 대조 테스트(`tests/test_rulebook.py`, 83개)는 rules-v3.13에서도 전부 통과한다. 사례를 렌더해 OCR에 통과시킨 벤치마크에서 남은 것([REPORT_v3.12.md](REPORT_v3.12.md)):
+글자만 넣는 대조 테스트(`tests/test_rulebook.py`, 90개 — PIN D5의 7개 포함)는 rules-v3.13에서 전부 통과한다. 사례를 렌더해 OCR에 통과시킨 벤치마크에서 남은 것([REPORT_v3.12.md](REPORT_v3.12.md)):
 
 - **공유 링크(D4)의 일부가 가려진다** — 확인용 벤치마크 24개 중 16개. 기준선부터 있던 문제이고 이번 계획에 없어 고치지 않았다.
 - 약한 값(D2)이 키·명령어 오독에 약하다 — 확인용 D2 행의 "후보 없음" 12건.
