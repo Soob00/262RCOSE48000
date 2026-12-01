@@ -1,5 +1,5 @@
 {
-  "freeze_tag": "freeze/rules-v3.13",
+  "freeze_tag": "freeze/rules-v3.13.1",
   "version_file": "pixelclean/detect/rules/__init__.py",
   "frozen_paths": ["pixelclean/detect", "pixelclean/blocks", "pixelclean/ocr", "models"],
   "sealed_patterns": ["redteam/", "redteam_200_labeled", "redteam_v3_labeled"],

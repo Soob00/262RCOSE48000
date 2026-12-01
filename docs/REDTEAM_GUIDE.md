@@ -216,6 +216,8 @@ redteam/
   - 동결 뒤의 커밋은 `git diff bc99f0a HEAD -- pixelclean/detect pixelclean/blocks pixelclean/ocr models`가 비어 있어야 한다.
   - 같은 세트를 `rules-v3.8.1`(`ce6a621`)로 잰 기록이 따로 있다(2026-11-24, 김용재). 두 판의 수치는 거의 같다 — 실사용 미탐 50/523 대 49/523
     (v3.8.1 → v3.8.2의 수정 5건은 이 세트에 해당 사례가 없다).
+- 다음 세트(R3)를 잴 동결판: **`rules-v3.13.1`** · 동결 커밋: **`bfbfc96`** (태그 `freeze/rules-v3.13.1`, 2026-12-01). R1·R2는 이 판을 만드는 동안
+  여러 번 쟀으므로(사후 수치) 독립 수치는 R3에서만 나온다.
 - 세트마다 따로 돌린다. 내보낸 JSON에는 `split` 필드가 없으므로 `--split all`로 돌린다.
   ```
   .venv/bin/python scripts/harness.py redteam --set R1 --dir redteam/R1/real      # 동결판 확인 → 구조 검사 → 평가 → 장부 기록 (docs/HARNESS.md)

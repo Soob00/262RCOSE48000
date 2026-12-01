@@ -74,7 +74,8 @@ PIXELCLEAN_MSR_WINDOWS=<창 폴더> .venv/Scripts/python -m pixelclean.detect.fi
 
 **탐지 코드를 고칠 때**: [docs/RULEBOOK_TRACE.md](docs/RULEBOOK_TRACE.md)에서 그 수정이 지키게 할 룰북 행을 먼저 찾는다. 행이 없으면 코드가 아니라
 룰북 안건이다. `tests/test_rulebook.py`(룰북 대조)가 깨지면 룰북을 어긴 것이다. 무엇을 고칠지는 평가의 "미탐 단계"와 잡음 벤치마크로 정한다.
-지금 판은 rules-v3.13이다 — rules-v3.12에 김용재의 rules-v3.9(OCR 잡음 뷰 `detect/canon.py`, PEM 영역 박스, PIN 등)를 합친 판([docs/MERGE_v3.13.md](docs/MERGE_v3.13.md)).
+지금 판은 rules-v3.13.1이다(동결 태그 `freeze/rules-v3.13.1`) — rules-v3.12에 김용재의 rules-v3.9(OCR 잡음 뷰 `detect/canon.py`, PEM 영역 박스, PIN 등)를 합친
+rules-v3.13([docs/MERGE_v3.13.md](docs/MERGE_v3.13.md))에 판별기 모델 경로 수정과 확인 알림(`pixelclean/review.py`)을 더한 판이다. 가림 결과는 v3.13과 같다(MODEL_CARD §3-10).
 새 OCR 잡음 대응은 규칙 정규식이 아니라 `detect/canon.py`에 넣는다. 방식은 [docs/PLAN_v3.12.md](docs/PLAN_v3.12.md)를 따른다: 풀 문제와 통과 기준을 먼저 적어 커밋하고, 문제마다 따로 넣고 따로 재고,
 기준을 못 넘으면 빼고, 확인용 세트는 끝에 한 번만 잰다. 결과를 보고 규칙을 덧붙이는 식으로 하지 않는다([docs/REPORT_v3.12.md](docs/REPORT_v3.12.md)).
 
