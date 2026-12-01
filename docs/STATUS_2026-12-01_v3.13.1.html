@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>PixelClean 상황 정리 — 2026-12-01 추가 (v3.13.1)</title>
+<style>
+  @page { size: A4; margin: 12mm 13mm 12mm; }
+  :root {
+    --ink: #1a1a1a; --quiet: #5f6368; --rule: #d9d9d9; --rule-strong: #1a1a1a;
+    --chip: #f1f3f4; --red: #d93025; --blue: #1a56db; --amber: #b06000; --amber-bg: #fef7e0;
+    --green: #137333; --green-bg: #e6f4ea; --gray: #80868b; --panel: #f6f7f8;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; color: var(--ink); background: #fff;
+         font-family: Pretendard, "Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+         font-size: 8.8pt; line-height: 1.5; }
+  code { font-family: Consolas, "D2Coding", monospace; font-size: 8.1pt; background: var(--chip); padding: 0 3px; border-radius: 3px; }
+  header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid var(--rule-strong); padding-bottom: 6px; }
+  h1 { font-size: 18pt; margin: 0; font-weight: 700; letter-spacing: -0.3px; white-space: nowrap; }
+  h1 span { font-weight: 400; color: var(--quiet); }
+  .meta { text-align: right; color: var(--quiet); font-size: 8.2pt; line-height: 1.45; }
+  h2 { font-size: 12pt; margin: 15px 0 5px; display: flex; align-items: center; gap: 6px; }
+  h2::before { content: ""; flex: none; width: 9px; height: 9px; border-radius: 2px; background: var(--sq, var(--ink)); }
+  h2 small { font-size: 8.2pt; font-weight: 400; color: var(--quiet); }
+  p { margin: 4px 0; }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  th { text-align: left; font-weight: 500; color: var(--quiet); font-size: 8.1pt; border-bottom: 1.5px solid var(--rule-strong); padding: 3px 6px; }
+  td { vertical-align: top; border-bottom: 1px solid var(--rule); padding: 5px 6px; }
+  td:first-child { font-weight: 700; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr { break-inside: avoid; }
+  tr.key td { background: #eef3fd; }
+  .b { display: inline-block; font-size: 7.2pt; font-weight: 700; border-radius: 3px; padding: 0 4px; margin: 0 2px 0 0; line-height: 1.55; white-space: nowrap; vertical-align: 1px; }
+  .b.ok { background: var(--green-bg); color: var(--green); }
+  .b.no { background: #fce8e6; color: var(--red); }
+  .b.wait { background: var(--amber-bg); color: var(--amber); }
+  .quiet { color: var(--quiet); }
+  .red { color: var(--red); }
+  .summary { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 9px 0 2px; }
+  .summary div { background: var(--panel); border-radius: 6px; padding: 7px 10px; font-size: 8.2pt; color: var(--quiet); }
+  .summary b { display: block; font-size: 13pt; color: var(--ink); line-height: 1.25; }
+  .lead { background: var(--panel); border-left: 3px solid var(--blue); border-radius: 0 6px 6px 0; padding: 7px 11px; margin: 9px 0 0; }
+  .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 4px; }
+  .steps div { border: 1.2px solid var(--rule); border-radius: 7px; padding: 6px 9px; font-size: 8.2pt; }
+  .steps div.now { border-color: var(--ink); }
+  .steps b { display: block; font-size: 9.2pt; }
+  .steps small { color: var(--quiet); font-size: 7.8pt; }
+  ul { margin: 2px 0 0; padding-left: 15px; }
+  li { margin: 1.5px 0; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .panel { background: var(--panel); border-radius: 6px; padding: 8px 11px; }
+  .panel b.t { display: block; margin-bottom: 2px; font-size: 9.2pt; }
+  .foot { margin-top: 10px; font-size: 8pt; color: var(--quiet); }
+  .break { break-before: page; margin-top: 0; }
+  col.w18 { width: 18%; } col.w26 { width: 26%; } col.w30 { width: 30%; } col.w14 { width: 14%; } col.w22 { width: 22%; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>PixelClean 상황 정리 <span>2026-12-01 추가</span></h1>
+  <div class="meta">탐지 <code>rules-v3.13.1</code> · 브랜치 <code>ai/detector-v3.13.1</code><br>
+    앞 문서 <code>STATUS_2026-12-01.html</code> 다음 · 작성 김용재</div>
+</header>
+
+<p class="lead"><b>한 줄로:</b> 아침 정리(v3.13) 뒤에 세 가지를 더했다. 판별기 모델을 못 찾고 조용히 돌던 문제를 고쳤고(서비스 전에 필요),
+  흐린 화면에서는 "직접 확인하세요" 알림을 낸다(응답 스키마 1.3, 프론트 작업 필요). 겹쳐 보이던 코드를 정리하려 했지만 지울 수 있는 코드가 없었다.
+  <b>가림 결과는 v3.13과 같다</b> — 탐지 마감 결정과 부딪히지 않는다.</p>
+
+<div class="summary">
+  <div><b>v3.13과 같음</b>가림 결과. 레드팀 400장 박스 전부 동일(저장소 안에서 실행할 때)</div>
+  <div><b>2.2% → 14.3%</b>고치기 전, 다른 폴더에서 띄우면 R1 실사용 오탐 박스가 이만큼 늘었다</div>
+  <div><b>14 / 16</b>남은 레드팀 실사용 미탐 중 확인 알림 영역 안에 든 것. <span class="quiet">사후 수치</span></div>
+  <div><b>635개 통과</b>테스트. v3.13의 614 + 경로·알림 11 + 고정 테스트 10</div>
+</div>
+
+<h2 style="--sq: var(--red)">1. 판별기 모델을 못 찾던 문제 <small>서비스에 올리기 전에 필요한 수정</small></h2>
+<p>판별기 모델은 저장소 안의 파일 하나다: <code>models/stage2_lgbm.txt</code>(9.4MB). 규칙이 찾은 후보가 진짜 비밀인지, 해시·예시값인지 가려서 오탐을 줄인다.</p>
+<div class="two" style="margin-top:6px">
+  <div class="panel"><b class="t">전 (v3.13까지): 명령을 실행한 폴더 기준으로 찾았다</b>
+    <p>코드에 <code>Path("models/stage2_lgbm.txt")</code>라고만 적혀 있었다. "지금 터미널이 서 있는 폴더에서 <code>models/</code>로 들어가라"는 뜻이다.</p>
+    <table style="margin-top:3px">
+      <colgroup><col style="width:44%"><col style="width:56%"></colgroup>
+      <tr><th>실행한 폴더</th><th>코드가 찾는 곳</th></tr>
+      <tr><td>저장소 <code>capstone/pixelclean</code></td><td><span class="b ok">찾음</span> 저장소의 <code>models/</code></td></tr>
+      <tr><td>다른 곳 (예: 한 칸 위 <code>capstone</code>)</td><td><span class="b no">없음</span> <code>capstone/models/</code>를 찾는다</td></tr>
+    </table>
+    <p>못 찾아도 <b>에러 없이</b> 대체 판정으로 계속 돌았다. 겉으로는 정상이고 오탐만 늘어난다. 단서는 응답 <code>model_version</code> 끝의
+      <code>+rules-only</code>뿐이었다. 11-24 레드팀 첫 평가가 무효가 된 원인이 이것이다.</p></div>
+  <div class="panel"><b class="t">후 (v3.13.1): 코드 파일 위치 기준으로 찾는다</b>
+    <ul>
+      <li>모델을 여는 코드 파일(<code>pixelclean/detect/filter/__init__.py</code>)에서 네 칸 올라가면 저장소 폴더다. 그 안의 <code>models/</code>를 본다
+        — <b>어디서 실행해도 같은 파일</b>을 찾는다</li>
+      <li><b>서버</b>: 모델 파일이 없으면 시작하지 않는다. 모델 없이 띄워야 하면 <code>PIXELCLEAN_ALLOW_NO_STAGE2=1</code></li>
+      <li><b>CLI</b>(<code>pixelclean.cli mask</code>): 멈추지 않고 경고만 낸다</li>
+      <li>경로를 직접 주는 <code>PIXELCLEAN_STAGE2_MODEL</code>은 그대로 쓸 수 있다</li>
+      <li>확인: 저장소 밖 폴더에서 실제 서버를 띄워 판별기를 불러오는 것, 경로를 틀리게 주면 서버가 뜨지 않는 것</li>
+    </ul></div>
+</div>
+
+<h2 style="--sq: var(--blue)">2. 흐린 화면 확인 알림 <small>응답 스키마 1.3 · 가림은 바꾸지 않는다</small></h2>
+<p>남은 미탐은 대부분 OCR이 흐리거나 작은 글씨를 틀리게 읽은 경우다(앞 문서 4절). 탐지 규칙은 더하지 않고, OCR이 자신 없게 읽은 줄을
+  사용자에게 "직접 확인할 곳"으로 알린다.</p>
+<div class="two" style="margin-top:6px">
+  <div class="panel"><b class="t">어떻게 알리나</b>
+    <ul>
+      <li>기준(<code>pixelclean/review.py</code>): 영문·숫자가 6자 이상인 줄 중 OCR 신뢰도가 0.80 미만, 또는 줄 높이 13px 이하이고 신뢰도 0.93 미만</li>
+      <li>응답에 <code>review: [{box, reason: "low_ocr_confidence"}]</code>가 붙는다. 프론트는 이 영역에 테두리를 치고
+        "글자가 흐리거나 작아 시크릿을 놓쳤을 수 있습니다"라고 안내한다(<code>docs/contracts.md</code>)</li>
+      <li>알림은 흐린 화면용 안전장치이지 미탐 해결책이 아니다. OCR이 <b>자신 있게</b> 틀리게 읽은 값은 알림이 잡지 못한다</li>
+    </ul></div>
+  <div class="panel"><b class="t">같은 OCR 결과로 잰 효과</b>
+    <table style="margin-top:2px">
+      <colgroup><col style="width:34%"><col style="width:20%"><col style="width:22%"><col style="width:24%"></colgroup>
+      <tr><th></th><th class="num">미탐</th><th class="num">알림 밖에 남음</th><th class="num">헛경보 화면</th></tr>
+      <tr class="key"><td>레드팀 실사용</td><td class="num">16/523</td><td class="num"><b>2</b></td><td class="num">11%</td></tr>
+      <tr><td>레드팀 공격</td><td class="num">2/58</td><td class="num">2</td><td class="num">7%</td></tr>
+      <tr><td>기존 평가셋</td><td class="num">40/1,716</td><td class="num">40</td><td class="num">2%</td></tr>
+      <tr><td>잡음 벤치마크 확인용</td><td class="num">74/1,056</td><td class="num">73</td><td class="num">7%</td></tr>
+    </table>
+    <p class="quiet">헛경보 화면 = 미탐이 없는 화면 중 알림이 뜬 비율. 레드팀 "16 → 2"는 기준값을 레드팀을 보고 골라 <b>사후 수치</b>다 — 헛경보 비율이 더 믿을 만하다.</p></div>
+</div>
+
+<h2 class="break" style="--sq: var(--green)">3. 코드 정리 시도 — 지울 코드가 없었다 <small>탐지 코드는 그대로, 고정 테스트만 더함</small></h2>
+<p>두 판을 합쳐 같은 일을 두 번 하는 곳이 있어 보였다(아침 김용재 의견 4번). 출력이 바뀌지 않는 정리만 하기로 하고 7곳을 하나씩 지워 봤다.
+  평가셋에서 같다고 필요 없는 것은 아니라서, 지운 코드가 노리던 꼴만 모은 지어낸 입력 14,170개로도 비교했다.</p>
+<table style="margin-top:4px">
+  <colgroup><col style="width:34%"><col style="width:20%"><col style="width:34%"><col style="width:12%"></colgroup>
+  <tr><th>지워 본 것</th><th>평가셋 1,738장</th><th>지어낸 입력에서 가림이 줄어든 것</th><th>판정</th></tr>
+  <tr><td>접속 문자열의 OCR 공백·<code>//</code> 누락 정규식 (v3.12, 2곳)</td><td>벤치마크 2~3장 달라짐</td><td><code>mysql;//app : 값 @ host : 3306</code> 같은 꼴을 놓침</td><td><span class="b ok">남김</span></td></tr>
+  <tr><td>따옴표 앞 끼인 글자 (v3.12)</td><td>같음</td><td>58개 — <code>password = rb'값'</code> 등</td><td><span class="b ok">남김</span></td></tr>
+  <tr><td><code>.env</code> 값 속 공백 잇기 (v3.12)</td><td>같음</td><td>8개 — 줄 번호가 붙은 셸 기록 <code>12 DB_PASS=값 조각…</code></td><td><span class="b ok">남김</span></td></tr>
+  <tr><td>타입 주석 할당 (v3.9)</td><td>같음</td><td>217개 — <code>str | bytes</code>, 백틱, 쌍점 뒤 줄바꿈</td><td><span class="b ok">남김</span></td></tr>
+  <tr><td>키워드 오독 처리 두 가지 (v3.9 · v3.12)</td><td>같음</td><td>88개 · 741개 — 서로 다른 오독을 맡는다</td><td><span class="b ok">둘 다</span></td></tr>
+  <tr><td>해시 구제 판정 둘을 하나로</td><td>같음</td><td>75개 — 키 이름 뒤 숫자만인 값이 회색으로 내려감</td><td><span class="b ok">남김</span></td></tr>
+</table>
+<div class="panel" style="margin-top:8px"><b class="t">결론</b>
+  <ul>
+    <li>7곳 모두 겹치는 부분은 일부이고, 각자 다른 경우를 막고 있었다. <b>아침 의견 4번("겹치는 코드가 있다")은 틀린 판단이었다 — 정정한다.</b></li>
+    <li>다 지웠어도 탐지 코드는 약 20줄(2,138줄의 1%)밖에 줄지 않는다. 코드가 커진 원인은 겹침이 아니라 판마다 하나씩 더한 작은 처리들이다.</li>
+    <li>그중 6곳은 지워도 기존 테스트가 전부 통과했다 — 다음 정리 때 조용히 사라질 수 있었다. <code>tests/test_overlap_guards.py</code>(10개)에
+      장치마다 그 장치만 받는 꼴을 고정했다. <b>정리하다가 이 테스트가 깨지면 그 코드는 지우면 안 된다.</b></li>
+  </ul></div>
+
+<h2 style="--sq: var(--amber)">4. 정할 것 <small>제안이고, 판단은 같이 한다</small></h2>
+<table>
+  <colgroup><col style="width:19%"><col style="width:35%"><col style="width:46%"></colgroup>
+  <tr><th>무엇</th><th>제안</th><th>이유</th></tr>
+  <tr><td>R3를 잴 동결판 <span class="b wait">정할 것</span></td><td>v3.13.1로 다시 동결한다: 태그 <code>freeze/rules-v3.13.1</code>, <code>scripts/harness.json</code>의 <code>freeze_tag</code> 변경</td>
+    <td>가림 결과가 같아서 수치는 어느 쪽이든 같다. 하지만 하네스는 동결판과 탐지 코드가 다르면 실행을 거부해서, 지금 태그로는 v3.13.1 브랜치에서 잴 수 없다.
+      서비스할 코드와 잰 코드가 같아야 하고, R3는 알림 기준을 처음으로 독립 확인할 기회다(알림 효과 집계 스크립트는 아직 저장소에 없다)</td></tr>
+  <tr><td>팀 브랜치에 합치기 <span class="b wait">정할 것</span></td><td><code>ai/detector-v3.13.1</code>을 <code>ai/detector-merge</code>로 fast-forward</td>
+    <td>충돌이 없다(v3.13.1은 <code>0a1f2e5</code> 바로 위 커밋 두 개). 경로 수정은 서비스 전에 들어가야 한다</td></tr>
+  <tr><td>서버 동시 처리 <span class="b wait">정할 것</span></td><td>작업 프로세스 2개 + 10초 넘게 기다리면 503 "잠시 후 다시"</td>
+    <td>지금은 한 번에 한 건이고 기다리는 시간에 제한이 없다. 데모에는 충분하고, 사용자가 몰리면 대기가 쌓인다(코드로 본 판단, 측정 안 함).
+      정하면 구현하고 실제 OCR로 동시 요청을 재 본다</td></tr>
+</table>
+
+<h2 style="--sq: var(--gray)">5. 남은 일</h2>
+<table>
+  <colgroup><col style="width:5%"><col style="width:24%"><col style="width:53%"><col style="width:18%"></colgroup>
+  <tr><th>#</th><th>할 일</th><th>내용</th><th>누가</th></tr>
+  <tr><td>1</td><td>v3.13.1 검토·합치기</td><td>4절 둘째 줄. 바뀐 파일과 이유는 커밋 <code>11e027c</code>·<code>552f912</code> 메시지</td><td>조수빈</td></tr>
+  <tr><td>2</td><td>동결판 결정</td><td>4절 첫째 줄. 정하면 태그와 <code>harness.json</code>을 바꾼다</td><td>조수빈 · 김용재</td></tr>
+  <tr><td>3</td><td>프론트: 확인 알림 표시</td><td><code>review</code> 영역에 테두리 + 안내 문구. 가림 박스와 다르게 보이게. 형식은 <code>contracts.md</code></td><td>프론트 담당</td></tr>
+  <tr><td>4</td><td>서버: 모델 파일 포함</td><td>서버를 어디에 올리든 <code>models/stage2_lgbm.txt</code>가 같이 가야 한다. 없으면 이제 서버가 시작하지 않는다(의도한 동작)</td><td>서버 담당</td></tr>
+  <tr><td>5</td><td>새 평가셋(R3)</td><td>받으면 동결판으로 한 번. 알림 밖에 남는 미탐과 헛경보 비율도 같이 잰다</td><td>레드팀 · 김용재</td></tr>
+</table>
+
+<div class="foot"><b>어디를 보면 되나</b> — 경로 수정·알림 수치 <code>docs/MODEL_CARD.md</code> 3-10절 · 응답 형식 <code>docs/contracts.md</code>(<code>review</code>, 1.3) ·
+  알림 기준 <code>pixelclean/review.py</code> · 정리 결과 표 <code>docs/PLAN_v3.13.2_cleanup.md</code> · 고정 테스트 <code>tests/test_overlap_guards.py</code>.
+  레드팀 수치는 같은 OCR 결과로 탐지 코드만 바꿔 잰 개발용(사후) 수치다. 이 문서에는 레드팀 화면의 글자나 값이 없다.</div>
+
+</body>
+</html>
