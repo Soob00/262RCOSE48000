@@ -18,7 +18,8 @@
 | --- | --- | --- | --- |
 | API 키·토큰 — 공급자 형식 | gitleaks 규칙 id 222개(`aws-access-token`, `github-pat` …), `provider-ocr`(OCR이 `_`를 공백·점으로) | `rules/gitleaks.py`·`gitleaks.toml`, `rules/__init__.py::find_provider_ocr` | `test_rulebook.py` "API 키·토큰", `test_stage0.py` |
 | API 키·토큰 — 키 이름 뒤의 값, `Bearer`, URL `?token=` | `struct-assign` `struct-label` `struct-space` `struct-header` `struct-url` `struct-flag` | `rules/structural.py::find_structural_candidates` | `test_rulebook.py`, `test_structural.py` |
-| API 키·토큰 — 해시처럼 생겨도 시크릿 키 이름 바로 뒤면 가린다 (마스킹 룰북 2절 단서) | 위 후보 + `reason="needs_review"` — `secret_key_name`, `_secret_key_slot`, `_bearer_slot` | `rules/structural.py`, `filter/__init__.py::stage2` | `test_rulebook.py`, `test_p3_rulebook.py` |
+| API 키·토큰 — 해시처럼 생겨도 시크릿 키 이름 바로 뒤면 가린다 (마스킹 룰북 2절 단서) | 위 후보 + `reason="needs_review"` — 이름으로: `secret_key_name`, `_secret_key_slot`, `_bearer_slot` · 자리로: `_keyed_slot`(키 이름이 해시·ID·페이지 토큰임을 밝히면 제외) | `rules/structural.py`, `filter/__init__.py::stage2` | `test_rulebook.py`, `test_p3_rulebook.py`, `test_canon.py` |
+| OCR 구분자 잡음 — 키 이름의 `_`→공백, `=`→`-`, 빠진 구분자, 구분자 뒤 끼인 글자, URL·.env 값 속 공백 (룰북 "OCR 오독 보정") | 원문과 "다시 읽기" 뷰 양쪽에서 후보를 뽑아 합친다. 새 OCR 잡음은 규칙 정규식이 아니라 뷰에 더한다 | `detect/canon.py::ocr_canonical`, `pipeline.py::_canonical_pass` | `test_canon.py`, `test_p1_ocr_noise.py` |
 | 비밀번호 — `PW=값`, `-p 값`, `admin/값`, `비번 값`, SQL, .pgpass | `struct-assign` `struct-flag` `struct-pair` `struct-korean` `struct-sql` `struct-pgpass` `struct-repl` | `rules/structural.py::find_structural_candidates` | `test_rulebook.py` "비밀번호", `test_structural.py`, `test_p1_ocr_noise.py`, `test_p4_weak_slots.py` |
 | 비밀번호 — 라벨 옆·아래 칸, 표 열 | `layout-right` `layout-below` `layout-col` `layout-colx` `layout-pipe` `layout-sql` `layout-repl` | `rules/structural.py::find_layout_candidates` | `test_rulebook.py`, `test_layout.py` |
 | 비밀번호 D2 — 호스트 없는 약한 값 | 위 자리 규칙 + `_value_at(weak_pw=)`·`_weak_slot_value`·`literal_password_slot` | `rules/structural.py` | `test_rulebook.py` "비밀번호 D2", `test_policy.py` |
@@ -27,7 +28,7 @@
 | 접속 문자열 D1 — 자격증명 URL 전체 | `conn-string`(`_CONN` `_CONN_URL` `_CONN_NO_AT` `_CONN_SPACED` `_CONN_NO_SLASH`) | `rules/__init__.py::find_structural` | `test_rulebook.py` "접속 문자열 D1", `test_policy.py`, `test_p1_ocr_noise.py` |
 | 접속 문자열 D1 — JDBC·ADO.NET은 값만 | `struct-assign`·`struct-url` → 출력 단계에서 타입만 `connection_string` | `pipeline.py::_apply_policy` | `test_rulebook.py`, `test_policy.py` |
 | 접속 문자열 D2 — 로컬·예시 호스트의 단어형 비밀번호는 회색 | `placeholder` 판정 | `filter/__init__.py::_placeholder_conn` | `test_rulebook.py` "접속 문자열 D2", `test_policy.py` |
-| 개인 키 — PEM 본문만 | `pem-block` | `rules/__init__.py::find_structural`·`find_pem_across_blocks` | `test_rulebook.py` "개인 키", `test_stage0.py`, `test_p2_wrap.py` |
+| 개인 키 — PEM 본문만 | `pem-block` — 머리줄·꼬리줄은 줄 단위로 빼고, 본문 줄 사이의 틈은 영역 박스로 덮는다(`_pem_fill`) | `rules/__init__.py::find_structural`·`find_pem_across_blocks`, `blocks/backmap.py::_pem_fill` | `test_rulebook.py` "개인 키", `test_stage0.py`, `test_p2_wrap.py`, `test_canon.py` |
 | SSH 키 지문 | `entropy`(해시 접두어 예외에서 `SHA256:`만 뺌) | `rules/entropy.py` | `test_rulebook.py` "SSH 키 지문" |
 | 무작위 토큰 — 16자 이상, 판별기 통과분만 | `entropy`, gitleaks `generic-api-key` | `rules/entropy.py`, `filter/__init__.py` | `test_data_eval.py` |
 | 줄바꿈된 값 — 모든 줄에 박스 (6절) | `wrap-line` `wrap-rejoin` `conn-wrap` | `pipeline.py::extend_wrapped`·`continue_wrapped_lines`·`_rejoin_wrapped` | `test_extend.py`, `test_p1_ocr_noise.py`, `test_p4_weak_slots.py` |
@@ -48,22 +49,31 @@
 
 ## 룰북에 없는 것 — 팀이 정할 안건
 
-지금 판(rules-v3.12)은 룰북에 행이 없는 변경을 넣지 않았다([PLAN_v3.12.md](PLAN_v3.12.md) 원칙 1). 아래는 앞선 실험판(v3.9~v3.11.1)에 있었고
-이번에 **뺀** 것이다. 넣으려면 룰북에 한 줄을 먼저 더하고, 벤치마크에 그 행의 사례를 넣은 뒤 잰다.
+rules-v3.12는 룰북에 행이 없는 변경을 넣지 않았다([PLAN_v3.12.md](PLAN_v3.12.md) 원칙 1). rules-v3.13은 여기에 김용재의 rules-v3.9를
+합친 판이라([MERGE_v3.13.md](MERGE_v3.13.md)) 그쪽에서 정한 것 셋이 들어와 있다. **룰북에 행이 없으니 팀이 확정해 룰북에 한 줄씩 더해야 한다.**
+
+| 들어온 것 (rules-v3.9) | 코드 | 룰북과의 관계 |
+| --- | --- | --- |
+| PIN — `pin` 바로 뒤 숫자 4~8자리 또는 묶음(`Debugger PIN: 482-913-207`, `--pin 5172`) | `rules/__init__.py::_PIN` (`rule_id="pin"`, 타입 password) | 행이 없다. GPIO 핀 번호·`pinMode`·버전 고정은 제외 |
+| 일부 가려진 키 `sk_live_****…`도 키 이름 자리면 가린다 | `filter._keyed_slot` | "안 가리는 것 — 예시값 `****`"와 맞닿는다. 어디까지가 예시값이고 어디부터 일부 가린 실제 키인지 문구가 필요 |
+| 줄바꿈된 URL의 꼬리(포트·경로 조각)는 남아도 허용 | — (v3.12의 줄바꿈 잇기가 대부분 가린다) | 6절 "모든 줄에 박스"와 다르다. 코드는 6절을 따른다 |
+
+아래는 앞선 실험판(v3.9~v3.11.1, 조수빈 쪽)에 있었고 v3.12에서 **뺀** 것이다. 넣으려면 룰북에 한 줄을 먼저 더하고, 벤치마크에 그 행의 사례를 넣은 뒤 잰다.
 
 | 뺀 것 | 있던 판 | 룰북 문구 | 뺀 이유 |
 | --- | --- | --- | --- |
 | 비밀번호 질문 아래의 **숫자뿐인** 답(`161281`) | v3.9 | "소문자+숫자인 값은 질문 아래 5줄 안에서만" | 룰북 문구와 다르다 |
 | 한글 메모 줄의 **임의 계정명** `계정 / 값`(`깃랩: jieun / 값`) | v3.9 | "`admin/값`" | 룰북 문구와 다르다 |
-| 키 칸과 값 칸이 붙어 읽힌 줄, `=`를 `-`로 읽은 줄 | v3.10 | "키 이름 뒤의 값" | 벤치마크 사례 없음(레드팀 실사용 3건이 근거의 전부) |
 | 칸마다 따로 읽힌 머리글, API 문서의 `password string` 라벨, 한 글자 꼬리 | v3.9·v3.11 | "표 열", "라벨 옆 칸", 6절 | 벤치마크에서 효과 없음 |
+
+v3.12에서 뺐던 "키 칸과 값 칸이 붙어 읽힌 줄, `=`를 `-`로 읽은 줄"은 rules-v3.13에서 뷰(`canon.py`의 3·4번)로 다시 들어왔다 — 레드팀 실사용에 사례가 있다.
 
 정해야 할 것: OCR 오독을 어디까지 받아 주는가. 룰북에는 "OCR 오독 보정"·"OCR 오독 허용"뿐이고 범위가 없다. 지금 코드의 선은
 "값의 글자가 맞게 읽혔으면 구분자 옆 공백·빠진 구분자는 받는다, 한 글자 조각과 끝난 접속 문자열 아래의 짧은 줄은 받지 않는다"다.
 
 ## 룰북에 있는데 코드가 못 하는 것
 
-글자만 넣는 대조 테스트(`tests/test_rulebook.py`, 83개)는 전부 통과한다. 사례를 렌더해 OCR에 통과시킨 벤치마크에서 남은 것([REPORT_v3.12.md](REPORT_v3.12.md)):
+글자만 넣는 대조 테스트(`tests/test_rulebook.py`, 83개)는 rules-v3.13에서도 전부 통과한다. 사례를 렌더해 OCR에 통과시킨 벤치마크에서 남은 것([REPORT_v3.12.md](REPORT_v3.12.md)):
 
 - **공유 링크(D4)의 일부가 가려진다** — 확인용 벤치마크 24개 중 16개. 기준선부터 있던 문제이고 이번 계획에 없어 고치지 않았다.
 - 약한 값(D2)이 키·명령어 오독에 약하다 — 확인용 D2 행의 "후보 없음" 12건.
