@@ -67,7 +67,8 @@ PIXELCLEAN_MSR_WINDOWS=<창 폴더> .venv/Scripts/python -m pixelclean.detect.fi
 `PIXELCLEAN_STAGE2_CROSS`(Stage 2 cross-encoder 디렉터리 — 켜면 진위 판별을 LightGBM 대신 이 모델이 한다. MSR test F1 0.914).
 `PIXELCLEAN_MSR_WINDOWS`(MSR 창 파일 폴더 — `python -m pixelclean.data.msr_windows`로 원본 CSV에서 생성. 저장소 밖, 값 출력 금지),
 `PIXELCLEAN_SCOPE`(mvp(기본) = 개발 시크릿만 낸다 | all = 개인정보 박스도. 합성 평가(ablation·e2e)는 코드에서 all을 쓴다),
-`PIXELCLEAN_OCR_THREADS`(OCR 추론 스레드, 기본 4 — 노트북 하이브리드 CPU에서 모든 코어보다 약 20% 빠름. 0 이하면 엔진 기본값).
+`PIXELCLEAN_OCR_THREADS`(OCR 추론 스레드, 기본 4 — 노트북 하이브리드 CPU에서 모든 코어보다 약 20% 빠름. 0 이하면 엔진 기본값),
+`PIXELCLEAN_TIMEOUT_S`(서버의 요청 한 건 분석 제한, 기본 30초 — 분석을 작업 프로세스에서 돌리고 넘기면 죽인 뒤 504. 0 이하면 제한 없이 서버 프로세스 안에서, `server/worker.py`).
 
 **탐지 코드를 고칠 때**: [docs/RULEBOOK_TRACE.md](docs/RULEBOOK_TRACE.md)에서 그 수정이 지키게 할 룰북 행을 먼저 찾는다. 행이 없으면 코드가 아니라
 룰북 안건이다. `tests/test_rulebook.py`(룰북 대조)가 깨지면 룰북을 어긴 것이다. 무엇을 고칠지는 평가의 "미탐 단계"와 잡음 벤치마크로 정한다.

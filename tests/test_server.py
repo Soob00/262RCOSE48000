@@ -10,6 +10,7 @@ from PIL import Image
 from pixelclean.data.synth.fakes import Fakes
 from pixelclean.schema import DetectResponse, TextLine
 from pixelclean.server import app as server
+from pixelclean.server.worker import WorkerCrashed, WorkerTimeout
 
 f = Fakes(7)
 PAT, PHONE = f.github_pat(), "010-5555-0199"
@@ -27,6 +28,7 @@ class StubOcr:
 def client(monkeypatch):
     monkeypatch.setattr(server, "load_engine", lambda name="auto": StubOcr())
     monkeypatch.setenv("PIXELCLEAN_SCOPE", "all")   # 개인정보(전화번호)까지 계약을 확인한다 — 기본 mvp 범위는 test_policy.py
+    monkeypatch.setenv("PIXELCLEAN_TIMEOUT_S", "0")  # 서버 프로세스 안에서 돈다 — 스텁 OCR은 작업 프로세스로 못 넘어간다
     with TestClient(server.app) as c:
         yield c
 
@@ -61,6 +63,45 @@ def test_bad_inputs(client):
     assert client.post("/detect", files={"image": ("x.png", b"not an image", "image/png")}).status_code == 400
     r = client.post("/detect", files={"image": ("s.png", png(), "image/png")}, data={"preset": "paranoid"})
     assert r.status_code == 422
+
+
+class StubWorker:
+    timeout_s = 20.0
+
+    def __init__(self, outcome):
+        self.outcome = outcome
+
+    def call(self, req):
+        if isinstance(self.outcome, Exception):
+            raise self.outcome
+        return self.outcome
+
+    def close(self):
+        pass
+
+
+@pytest.mark.parametrize("outcome, status", [
+    (WorkerTimeout(), 504),                      # 제한 시간 초과
+    (WorkerCrashed("ValueError x.py:1"), 500),   # 작업 프로세스가 죽었거나 예외
+    ((400, "이미지를 읽을 수 없습니다"), 400),    # 작업 프로세스가 돌려준 입력 오류는 그대로
+])
+def test_worker_outcomes_map_to_http_status(client, monkeypatch, caplog, outcome, status):
+    monkeypatch.setitem(server.state, "worker", StubWorker(outcome))
+    with caplog.at_level(logging.DEBUG):
+        r = client.post("/detect", files={"image": ("s.png", png(), "image/png")})
+    assert r.status_code == status and "detail" in r.json()
+    assert PAT not in " ".join(rec.getMessage() for rec in caplog.records)
+
+
+def test_oversized_upload_is_rejected_before_reaching_the_worker(client, monkeypatch):
+    monkeypatch.setitem(server.state, "worker", StubWorker(AssertionError("작업 프로세스까지 가면 안 된다")))
+    monkeypatch.setattr(server, "MAX_BYTES", 10)
+    assert client.post("/detect", files={"image": ("s.png", png(), "image/png")}).status_code == 413
+
+
+def test_health_reports_the_time_limit(client):
+    body = client.get("/health").json()
+    assert body["ok"] and body["ocr"] == "stub" and body["scope"] == "all" and body["timeout_s"] == 0
 
 
 def test_batch_endpoint_reports_latency_percentiles(client):
