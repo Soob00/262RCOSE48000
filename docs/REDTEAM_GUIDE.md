@@ -210,7 +210,8 @@ redteam/
 ## 8. 그 다음 (모델 담당)
 
 - D1~D4를 반영한 모델 커밋을 동결하고, 그 해시를 실사용 세트를 받기 **전에** 기록한다.
-  - 동결판: `rules-v3.8.1` (2026-11-06 구현) · 동결 커밋: `________` ← 커밋한 사람이 적는다
+  - 동결판: `rules-v3.8.1` (2026-11-06 구현) · 동결 커밋: `ce6a62165b2c7be5972f829089397e2050391efc` (`ce6a621`, D1~D4 + D2 OCR 보완, 2026-11-11 기록)
+    판별기 `models/stage2_lgbm.txt`(md5 `b25db20a56c6d8a6134186aa4f33481a`)도 이 커밋에 들어 있다
 - 세트마다 따로 돌린다. 내보낸 JSON에는 `split` 필드가 없으므로 `--split all`로 돌린다.
   ```
   .venv/bin/python -m pixelclean.eval.evalset --dir redteam/R1/real --split all
