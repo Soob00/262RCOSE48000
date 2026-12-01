@@ -108,3 +108,30 @@ def test_batch_endpoint_reports_latency_percentiles(client):
     files = [("images", (f"{i}.png", png(), "image/png")) for i in range(3)]
     body = client.post("/eval/batch", files=files, data={"mode": "rules+entropy"}).json()
     assert set(body["results"]) == {"0.png", "1.png", "2.png"} and body["latency_ms"]["p95"] >= 0
+
+
+def test_low_confidence_lines_come_back_as_review_regions(monkeypatch):
+    """흐린 글씨처럼 OCR이 자신 없게 읽은 줄은 가리지 않고 review로 알린다 (2026-12-01)."""
+    class BlurryOcr(StubOcr):
+        def recognize(self, image):
+            return [TextLine(text="DAtABASE_URL-postgresapp:Kq7mPz2Wn4x", box=(20, 20, 300, 14), confidence=0.72),
+                    TextLine(text="export PATH=/usr/local/bin", box=(20, 50, 260, 20), confidence=0.99)]
+    monkeypatch.setattr(server, "load_engine", lambda name="auto": BlurryOcr())
+    monkeypatch.setenv("PIXELCLEAN_TIMEOUT_S", "0")
+    with TestClient(server.app) as c:
+        body = DetectResponse.model_validate(c.post("/detect", files={"image": ("s.png", png(), "image/png")}).json())
+    assert [r.box for r in body.review] == [(20, 20, 300, 14)] and body.review[0].reason == "low_ocr_confidence"
+
+
+def test_server_refuses_to_start_without_the_stage2_model(monkeypatch):
+    """판별기 없이 뜨면 오탐이 몇 배로 늘어도 응답은 정상처럼 보인다 — 기동에서 막는다 (2026-12-01)."""
+    import pixelclean.detect.filter as filt
+    monkeypatch.setattr(server, "load_engine", lambda name="auto": StubOcr())
+    monkeypatch.setenv("PIXELCLEAN_TIMEOUT_S", "0")
+    monkeypatch.setattr(filt, "stage2_loaded", lambda: False)
+    with pytest.raises(RuntimeError, match="판별기 모델이 없다"):
+        with TestClient(server.app):
+            pass
+    monkeypatch.setenv("PIXELCLEAN_ALLOW_NO_STAGE2", "1")   # 일부러 판별기 없이 띄울 때
+    with TestClient(server.app) as c:
+        assert c.get("/health").status_code == 200

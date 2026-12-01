@@ -21,7 +21,8 @@ from pixelclean.blocks.merge import merge_lines
 from pixelclean.detect.pipeline import detect
 from pixelclean.eval.metrics import percentile
 from pixelclean.ocr.engine import load_engine, run_ocr
-from pixelclean.schema import DetectResponse, LatencyMs, Mode, Preset
+from pixelclean.review import review_regions
+from pixelclean.schema import DetectResponse, LatencyMs, Mode, Preset, ReviewRegion
 from pixelclean.server.worker import Worker, WorkerCrashed, WorkerTimeout
 
 log = logging.getLogger("pixelclean")
@@ -64,9 +65,20 @@ def _load() -> dict:
             "scope": default_scope()}
 
 
+def _require_stage2() -> None:
+    """판별기 없이는 뜨지 않는다. 없으면 휴리스틱으로 돌아 오탐이 몇 배로 늘어도 응답은 정상처럼 보인다 — 끝이 `+rules-only`인
+    model_version 말고는 알 길이 없었다(v3.13을 다른 폴더에서 띄우면 레드팀 R1 오탐 2.2% → 14.3%). 일부러 판별기 없이 띄우려면
+    PIXELCLEAN_ALLOW_NO_STAGE2=1 (2026-12-01)."""
+    from pixelclean.detect.filter import DEFAULT_MODEL, stage2_loaded
+    if not stage2_loaded() and os.environ.get("PIXELCLEAN_ALLOW_NO_STAGE2") != "1":
+        raise RuntimeError(f"판별기 모델이 없다: {DEFAULT_MODEL} — PIXELCLEAN_STAGE2_MODEL로 경로를 주거나, "
+                           "판별기 없이 띄우려면 PIXELCLEAN_ALLOW_NO_STAGE2=1")
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     _init_logging()
+    _require_stage2()
     limit = timeout_s()
     if limit > 0:
         state["worker"] = Worker(_load, _handle, limit)
@@ -111,10 +123,11 @@ def analyze(image: np.ndarray, mode: Mode, preset: Preset) -> DetectResponse:
     latency = LatencyMs(ocr=round((t1 - t0) * 1e3, 1), detect=round((t2 - t1) * 1e3, 1),
                         total=round((t2 - t0) * 1e3, 1))
     # 무저장 원칙: 텍스트·좌표·이미지는 로그에 남기지 않는다
-    log.info("detect mode=%s preset=%s types=%s n=%d ocr_ms=%.0f detect_ms=%.0f total_ms=%.0f", mode, preset,
-             dict(Counter(b.type for b in boxes)), len(boxes), latency.ocr, latency.detect, latency.total)
+    review = [ReviewRegion(box=b) for b in review_regions(lines)]
+    log.info("detect mode=%s preset=%s types=%s n=%d review=%d ocr_ms=%.0f detect_ms=%.0f total_ms=%.0f", mode, preset,
+             dict(Counter(b.type for b in boxes)), len(boxes), len(review), latency.ocr, latency.detect, latency.total)
     from pixelclean.detect.filter import model_version
-    return DetectResponse(boxes=boxes, latency_ms=latency, image_size=size, model_version=model_version())
+    return DetectResponse(boxes=boxes, latency_ms=latency, image_size=size, model_version=model_version(), review=review)
 
 
 def _handle(req: tuple[bytes, Mode, Preset]) -> tuple[int, object]:

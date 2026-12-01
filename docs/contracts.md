@@ -1,4 +1,4 @@
-# 파트 간 계약 (schema_version 1.2)
+# 파트 간 계약 (schema_version 1.3)
 
 모델(AI-A·AI-B) · 백엔드 · 프론트엔드가 주고받는 것의 단일 기준 문서. 여기를 바꾸면 `schema_version`을 올린다.
 
@@ -36,16 +36,22 @@
 ### `POST /detect` (multipart: `image`, `preset`, `mode`)
 ```json
 {
-  "schema_version": "1.2",
-  "model_version": "rules-only",
+  "schema_version": "1.3",
+  "model_version": "rules-v3.13.1+stage2-…",
   "boxes": [
     {"id": "b0", "span_id": "s0", "type": "token", "confidence": 0.95, "box": [x, y, w, h],
      "source": "rule", "masked_by_default": true, "reason": null}
   ],
   "latency_ms": {"ocr": 0, "detect": 0, "total": 0},
-  "image_size": [width, height]
+  "image_size": [width, height],
+  "review": [{"box": [x, y, w, h], "reason": "low_ocr_confidence"}]
 }
 ```
+- `review` (1.3): **가리지는 않았지만 사용자가 직접 확인해야 할 곳.** OCR이 흐리거나 작은 글씨를 자신 없게 읽은 줄이다(`pixelclean/review.py` —
+  영숫자 6자 이상인 줄 중 OCR 신뢰도 < 0.80, 또는 줄 높이 ≤ 13px이고 < 0.93). 이런 화면에서는 탐지가 값을 놓칠 수 있다(rules-v3.13의 레드팀
+  실사용 미탐 16건 중 14건이 이 영역 안 — 사후 수치). 빈 목록이면 알림 없음. **프론트는 영역을 가리지 말고 테두리로 표시하고
+  "글자가 흐리거나 작아 시크릿을 놓쳤을 수 있습니다 — 이 부분을 직접 확인하세요"라고 안내한다.** 미탐 없는 화면에서 뜨는 비율은
+  기존 평가셋 2%, 잡음 벤치마크 7%, 레드팀 11%였다. 1.2 클라이언트는 무시해도 동작이 같다.
 - `span_id`: 줄바꿈으로 나뉜 한 스팬의 박스들은 같은 `span_id`를 갖는다. **프론트는 마스킹 켜기/끄기를 `span_id` 단위로 한다.**
 - `source`: `rule | model | both`.
 - 개인 키(`private_key`)는 줄 박스에 더해 줄 사이의 틈까지 덮는 영역 박스가 겹쳐서 온다(rules-v3.13 — OCR이 못 읽은 짧은 꼬리 줄을 덮는다).

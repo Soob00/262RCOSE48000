@@ -15,7 +15,11 @@ from pixelclean.detect.rules import pem_ranges
 from pixelclean.schema import SECRET_TYPES, Span
 
 LABELS = ("genuine", "placeholder", "irrelevant")
-DEFAULT_MODEL = Path(os.environ.get("PIXELCLEAN_STAGE2_MODEL", "models/stage2_lgbm.txt"))
+# 기본 경로는 저장소 루트 기준(이 파일에서 세 단계 위). 실행 폴더 기준이던 때는 다른 폴더에서 서버·평가를 띄우면 판별기 없이 조용히
+# 휴리스틱으로 돌았다 — 11-24 레드팀 첫 실행이 그래서 무효였고, v3.13을 다른 폴더에서 돌리면 레드팀 R1 오탐이 2.2% → 14.3%였다.
+# 환경변수로 준 경로는 그대로 쓴다 (rules-v3.13.1)
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+DEFAULT_MODEL = Path(os.environ.get("PIXELCLEAN_STAGE2_MODEL") or _REPO_ROOT / "models" / "stage2_lgbm.txt")
 # cross-encoder(detect/filter/cross.py)가 있으면 P(genuine)은 그쪽이 내고, placeholder/irrelevant 구분만 LightGBM이 한다.
 # MSR test F1 0.914 vs LightGBM 0.849 (2026-10-11). CPU에서는 후보당 수십 ms라 기본은 꺼 둔다.
 CROSS_MODEL = os.environ.get("PIXELCLEAN_STAGE2_CROSS")
@@ -148,6 +152,11 @@ def _exempt_slot(sp: Span, cand: str) -> bool:
         return True
     # v3.9: 비밀번호 전용 자리가 받은 약한 값(`비번 1234`, `-padmin`, `admin / 8882`)도 면제 — 모양으로는 판별기가 해시·예시로 내린다
     return rid in _PW_SLOTS and sp.type == "password" and (_pw_shape(cand) or _weak_slot_value(cand.strip("\"'`")))
+
+
+def stage2_loaded() -> bool:
+    """판별기(LightGBM 파일 또는 cross-encoder)가 실제로 쓰이는가. False면 같은 피처 위의 휴리스틱으로 돈다 — 서버는 이때 뜨지 않는다."""
+    return bool(CROSS_MODEL) or DEFAULT_MODEL.exists()
 
 
 @lru_cache(maxsize=2)

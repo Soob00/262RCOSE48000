@@ -12,7 +12,7 @@ from pydantic import AfterValidator, BaseModel, Field
 NL = "\n"
 NL_TOKEN = "[NL]"
 
-SCHEMA_VERSION = "1.2"
+SCHEMA_VERSION = "1.3"   # 1.3: review(확인 알림 영역) 추가 — 2026-12-01
 TAXONOMY_PATH = Path(__file__).with_name("taxonomy.yaml")
 _TAXONOMY_BYTES = TAXONOMY_PATH.read_bytes()
 TAXONOMY_SHA256 = hashlib.sha256(_TAXONOMY_BYTES).hexdigest()
@@ -105,6 +105,13 @@ class DetectedBox(BaseModel):
     reason: Optional[Reason] = None
 
 
+class ReviewRegion(BaseModel):
+    """가리지는 않았지만 사용자가 직접 확인해야 할 곳 — OCR이 흐리거나 작은 글씨를 자신 없게 읽은 줄(pixelclean/review.py)."""
+
+    box: tuple[float, float, float, float]  # x, y, w, h (원본 픽셀)
+    reason: Literal["low_ocr_confidence"] = "low_ocr_confidence"
+
+
 class LatencyMs(BaseModel):
     ocr: float = 0
     detect: float = 0
@@ -117,3 +124,4 @@ class DetectResponse(BaseModel):
     boxes: list[DetectedBox]
     latency_ms: LatencyMs
     image_size: tuple[int, int]  # width, height
+    review: list[ReviewRegion] = Field(default_factory=list)  # 비어 있으면 알림 없음 (1.3)
