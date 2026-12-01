@@ -59,11 +59,11 @@
 
 <header>
   <h1>PixelClean 상황 정리 <span>2026-12-01</span></h1>
-  <div class="meta">탐지 <code>rules-v3.13</code> · 브랜치 <code>ai/detector-merge</code> (아직 올리지 않음)<br>
+  <div class="meta">탐지 <code>rules-v3.13</code> · 브랜치 <code>ai/detector-merge</code> (GitHub에 올림)<br>
     자세한 기록 <code>docs/MERGE_v3.13.md</code> · 대상: 팀원 전체</div>
 </header>
 
-<p class="lead"><b>한 줄로:</b> 둘로 갈라져 있던 탐지 코드(조수빈 v3.12, 김용재 v3.9)를 하나로 합쳤고(rules-v3.13), 탐지는 여기서 마감한다.
+<p class="lead"><b>한 줄로:</b> 둘로 갈라져 있던 탐지 코드(v3.12와 v3.9)를 하나로 합쳤고(rules-v3.13), 탐지는 여기서 마감한다.
   남은 미탐은 거의 전부 OCR이 글자를 틀리게 읽은 경우라 규칙으로 더 줄일 것이 없다. 공식 수치는 11-24의 9.6% 그대로이고,
   합친 판의 수치는 전부 개발용이다 — KPI 확인은 새 평가셋(R3)으로만 할 수 있다.</p>
 
@@ -77,8 +77,8 @@
 <h2 style="--sq: var(--blue)">1. 무슨 일이 있었나</h2>
 <div class="steps">
   <div><b>11-06 · v3.8.1</b>룰북 확정(D1~D4), 동결.<br><small>여기서 두 사람이 따로 고치기 시작</small></div>
-  <div><b>~11-30 · 두 갈래</b>조수빈 v3.12: 룰북과 직접 만든 잡음 벤치마크 기준, 레드팀 화면은 열지 않음.<br>
-    김용재 v3.9: 레드팀 미탐 화면을 보고 원인 단위로 수정</div>
+  <div><b>~11-30 · 두 갈래</b>v3.12: 룰북과 직접 만든 잡음 벤치마크 기준, 레드팀 화면은 열지 않음.<br>
+    v3.9: 레드팀 미탐 화면을 보고 원인 단위로 수정</div>
   <div class="now"><b>12-01 · v3.13</b>둘을 합침. 양쪽 테스트가 전부 통과하게 부딪힌 곳 6군데를 풀었다. 새 탐지 규칙은 더하지 않음</div>
   <div><b>12-01 · 같이 넣은 것</b>서버 분석 시간 제한(30초), 평가 도구의 값별 TSV(<code>--out</code>), 룰북에 PIN 행(D5)</div>
 </div>
@@ -86,7 +86,7 @@
 <h2 style="--sq: var(--green)">2. 수치 <small>같은 OCR 결과로 탐지 코드만 바꿔 잰 것. 레드팀 수치는 전부 개발용(사후)</small></h2>
 <table>
   <colgroup><col style="width:34%"><col style="width:22%"><col style="width:22%"><col style="width:22%"></colgroup>
-  <tr><th></th><th class="num">조수빈 v3.12</th><th class="num">김용재 v3.9</th><th class="num">합친 판 v3.13</th></tr>
+  <tr><th></th><th class="num">v3.12</th><th class="num">v3.9</th><th class="num">합친 판 v3.13</th></tr>
   <tr class="key"><td>레드팀 실사용 미탐 (523개)</td><td class="num">22 (4.2%)</td><td class="num">17 (3.3%) ※</td><td class="num"><b>16 (3.1%)</b></td></tr>
   <tr><td>〃 OCR이 정확히 읽은 값의 미탐 — 주 KPI의 정의</td><td class="num">3/268</td><td class="num">0/252 ※</td><td class="num"><b>0/268</b></td></tr>
   <tr><td>〃 오탐 박스</td><td class="num">24/1,021</td><td class="num">7/1,019 ※</td><td class="num"><b>8/1,024</b></td></tr>
@@ -95,9 +95,9 @@
   <tr><td>〃 가리면 안 되는 값을 가림 (목표 5%)</td><td class="num">21/216 (9.7%)</td><td class="num">재지 않음</td><td class="num"><b class="red">21/216 (9.7%)</b></td></tr>
   <tr><td>잡음 벤치마크·개발용 (1,032개) 미탐</td><td class="num">43</td><td class="num">203</td><td class="num"><b>43</b></td></tr>
   <tr><td>시크릿 없는 코드 2만 조각에서 가린 것</td><td class="num">108</td><td class="num">109</td><td class="num"><b>108</b></td></tr>
-  <tr><td>테스트</td><td class="num">용재 판 테스트 16개 실패</td><td class="num">룰북 대조 3개 실패</td><td class="num"><b>614개 통과</b></td></tr>
+  <tr><td>테스트</td><td class="num">v3.9 테스트 16개 실패</td><td class="num">룰북 대조 3개 실패</td><td class="num"><b>614개 통과</b></td></tr>
 </table>
-<p class="quiet">※ 김용재가 자기 평가 도구로 잰 값(요약 문서 12-01). "정확히 읽은 값"의 정의가 달라 분모가 다르다. 서버 테스트는 이 PC에서
+<p class="quiet">※ v3.9 요약 문서(12-01)에 적힌 값. 평가 도구가 달라 "정확히 읽은 값"의 분모가 다르다. 서버 테스트는 이 PC에서
   소켓 오류(WinError 10014)로 가끔 1~2개가 실행되지 못한다 — 합치기 전 커밋에서도 똑같고, 다시 돌리면 통과한다.</p>
 
 <div class="two" style="margin-top:8px">
@@ -121,7 +121,7 @@
   <tr><th>무엇</th><th>결정</th><th>이유</th></tr>
   <tr><td>탐지 개선</td><td>여기서 마감. 추가 규칙·흐린 화면용 보조 OCR·학습 모델(Stage 1) 모두 하지 않는다</td>
     <td>남은 미탐이 OCR 한계다. R1·R2로 더 고치면 그 세트에 맞추는 것이 된다. 주 대상은 선명한 스크린샷이라고 판단했다</td></tr>
-  <tr><td>PIN <span class="b ok">룰북에 추가</span></td><td><code>pin</code> 바로 뒤 숫자 4~8자리 또는 묶음은 가린다(D5). 김용재 결정(11-30), 룰북 반영 12-01, <b>팀 보고 전</b></td>
+  <tr><td>PIN <span class="b ok">룰북에 추가</span></td><td><code>pin</code> 바로 뒤 숫자 4~8자리 또는 묶음은 가린다(D5). v3.9에서 정함 · <b>팀 보고 전</b></td>
     <td>Flask 디버거 PIN은 새면 서버에서 코드를 실행할 수 있다. 코드에 규칙이 있는데 룰북에 행이 없었다. 측정한 세트에서 이 규칙의 오탐은 0</td></tr>
   <tr><td>일부만 가려 적은 키 <span class="b wait">정하지 않음</span></td><td>룰북에 넣지 않았다. 지금 동작: 글자가 대부분 보이면 가림 / 별표가 대부분이고 키 이름 뒤면 회색 표시 / 문장 속이면 표시 없음</td>
     <td>위험한 경우(대부분 보임)는 이미 가린다. 별표가 대부분인 표시는 기존 룰북의 "예시값 <code>****</code>" 규칙에 걸린다 — 바꾸려면 그 문장과 코드를 같이 바꿔야 한다</td></tr>
@@ -129,7 +129,7 @@
     <td>남은 것은 OCR이 그 줄을 틀리게 읽은 경우다. 더 넓게 이으면 표에서 다음 행의 첫 칸을 가렸다(v3.11에서 넣었다 뺀 규칙)</td></tr>
   <tr><td>서버 시간 제한 <span class="b ok">추가</span></td><td>분석을 별도 프로세스에서 돌리고 30초를 넘기면 끊는다(504). 다음 요청은 정상 처리</td>
     <td>v3.8.2에서 탐지가 멈춘 적이 있다. 같은 프로세스 안에서는 멈춘 탐지를 끊을 수 없다. 실제 OCR로 확인함</td></tr>
-  <tr><td>평가 도구 <code>--out</code> <span class="b ok">포함</span></td><td>값마다 정답 글자와 OCR 글자를 TSV로 쓴다(김용재 도구). git이 무시하는 경로에만 쓰게 막았다</td>
+  <tr><td>평가 도구 <code>--out</code> <span class="b ok">포함</span></td><td>값마다 정답 글자와 OCR 글자를 TSV로 쓴다(v3.9의 도구). git이 무시하는 경로에만 쓰게 막았다</td>
     <td>미탐이 OCR 탓인지 탐지 탓인지 사람이 나눌 때 필요하다. 값 글자가 파일로 남으므로 OCR 캐시와 같은 규칙을 건다</td></tr>
 </table>
 
@@ -138,7 +138,7 @@
   <colgroup><col style="width:27%"><col style="width:33%"><col style="width:40%"></colgroup>
   <tr><th>무엇</th><th>근거</th><th>상태</th></tr>
   <tr><td>독립 수치가 없다</td><td>공식 수치는 v3.8.1의 9.6% 하나</td><td>R3가 오면 동결판(<code>freeze/rules-v3.13</code>)으로 한 번 잰다. 못 받으면 보고서에 그대로 적는다</td></tr>
-  <tr><td>OCR이 값을 틀리게 읽는다</td><td>실사용 미탐 16건 전부. 개발용 벤치마크의 9~11px 글씨는 값을 그대로 읽는 비율이 40~58%</td><td>확대·영문 모델(조수빈), PP-OCRv6(김용재) 실험 모두 채택하지 않음 — 효과가 없거나 한국어를 못 읽는다</td></tr>
+  <tr><td>OCR이 값을 틀리게 읽는다</td><td>실사용 미탐 16건 전부. 개발용 벤치마크의 9~11px 글씨는 값을 그대로 읽는 비율이 40~58%</td><td>확대·영문 모델, PP-OCRv6 실험 모두 채택하지 않음 — 효과가 없거나 한국어를 못 읽는다</td></tr>
   <tr><td>공유 링크(D4)의 일부가 가려진다</td><td>확인용 벤치마크 24개 중 16개</td><td>룰북 위반. "가리면 안 되는 값" 목표(5%)를 못 넘는 이유. 두 판 모두 다루지 않았다</td></tr>
   <tr><td>약한 값(D2)이 키 오독에 약하다</td><td>확인용 벤치마크 D2 행 "후보 없음" 12건</td><td><code>1234</code> 같은 값은 키가 틀리게 읽히면 근거가 사라진다</td></tr>
   <tr><td>개인정보(확장 범위)</td><td>규칙은 있고 꺼 둠. 평가 없음</td><td>MVP 범위 밖</td></tr>
@@ -148,16 +148,14 @@
 <table>
   <colgroup><col style="width:5%"><col style="width:27%"><col style="width:50%"><col style="width:18%"></colgroup>
   <tr><th>#</th><th>할 일</th><th>내용</th><th>누가</th></tr>
-  <tr><td>1</td><td>브랜치 올리기</td><td><code>ai/detector-merge</code>와 태그 <code>freeze/rules-v3.13</code>. 아직 로컬에만 있다</td><td>조수빈</td></tr>
-  <tr><td>2</td><td>합친 결과 공유</td><td>무엇을 합쳤고 부딪힌 곳 6군데를 어떻게 풀었는지(<code>MERGE_v3.13.md</code> 3절) 알린다. 일부만 가린 키와 꼬리 미탐을 나눠 적는 방식은 제안으로 전하고 판단에 맡긴다</td><td>조수빈 → 김용재</td></tr>
-  <tr><td>3</td><td>팀 보고</td><td>PIN 행(D5) 추가, 탐지 마감, 공식 수치와 개발용 수치의 구분</td><td>조수빈 · 김용재</td></tr>
+  <tr><td>1</td><td>브랜치 올리기</td><td><code>ai/detector-merge</code>와 태그 <code>freeze/rules-v3.13</code>을 GitHub에 올렸다(12-01)</td><td>완료</td></tr>
+  <tr><td>2</td><td>합친 결과 공유</td><td>무엇을 합쳤고 부딪힌 곳 6군데를 어떻게 풀었는지(<code>MERGE_v3.13.md</code> 3절) 알린다. 일부만 가린 키와 꼬리 미탐을 나눠 적는 방식은 제안으로 전하고 판단에 맡긴다</td><td>AI 담당</td></tr>
+  <tr><td>3</td><td>팀 보고</td><td>PIN 행(D5) 추가, 탐지 마감, 공식 수치와 개발용 수치의 구분</td><td>AI 담당</td></tr>
   <tr><td>4</td><td>프론트 반영</td><td>504(분석 시간 초과) 안내 · 개인 키는 겹치는 박스를 한 덩어리로 켜고 끄기 · "확인 필요" 박스가 늘어남 — <code>contracts.md</code></td><td>프론트 담당</td></tr>
   <tr><td>5</td><td>새 평가셋(R3)</td><td>받을 수 있으면 동결판으로 한 번. 흐리거나 작은 화면이 얼마나 나오는지도 같이 표시</td><td>레드팀</td></tr>
 </table>
 
-<div class="foot"><b>어디를 보면 되나</b> — 합친 기록과 수치 <code>docs/MERGE_v3.13.md</code> · 룰북 <code>docs/RULEBOOK_v3.8.1_detect.pdf</code> · PIN 결정과 정하지 않은 것
-  <code>docs/DECISIONS_2026-12-01.md</code> · 룰북과 코드의 대응 <code>docs/RULEBOOK_TRACE.md</code> · API 계약 <code>docs/contracts.md</code> · v3.12 과정 <code>docs/REPORT_v3.12.md</code>.
-  레드팀 수치는 하네스로 1회 재서 장부(<code>out/rt_eval/ledger.jsonl</code>)에 사후 수치로 기록했다. 이 문서에는 레드팀 화면의 글자나 값이 없다.</div>
+<div class="foot"><b>어디를 보면 되나</b> — 합친 기록과 수치 <code>docs/MERGE_v3.13.md</code> · 룰북 <code>docs/RULEBOOK_v3.8.1_detect.pdf</code> · PIN 결정 <code>docs/DECISIONS_2026-12-01.md</code> · API 계약 <code>docs/contracts.md</code>. 레드팀 수치는 하네스로 한 번 잰 사후 수치이고, 이 문서에 레드팀 화면의 글자나 값은 없다.</div>
 
 </body>
 </html>
