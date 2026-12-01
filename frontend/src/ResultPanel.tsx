@@ -2,6 +2,7 @@ import { useEffect, type ReactNode } from "react";
 import type { Box, Rect } from "./boxes.ts";
 import { byPosition } from "./boxes.ts";
 import { LABEL_GROUPS, typeInfo } from "./taxonomy.ts";
+import { CategoryIcon } from "./CategoryIcon.tsx";
 import type { LatencyMs } from "./api.ts";
 import { Switch } from "./Controls.tsx";
 
@@ -104,7 +105,7 @@ export default function ResultPanel({
           return (
             <div className={`detection-group ${group}`} key={group}>
               <h4>
-                <i />
+                <CategoryIcon group={group} />
                 {
                   {
                     secret: "시크릿",

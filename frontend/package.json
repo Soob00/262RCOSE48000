@@ -10,6 +10,7 @@
     "test": "node --test src/boxes.test.ts src/annotation.test.ts"
   },
   "dependencies": {
+    "pretendard": "^1.3.9",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
