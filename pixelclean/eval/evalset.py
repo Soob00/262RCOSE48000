@@ -12,10 +12,13 @@ OCR 통계(정답 값 `text`가 있는 라벨만): 줄 검출(정답 박스 위�
 미탐 단계(마지막 모드가 full일 때): 놓친 값이 OCR·후보 생성·판별기·정책·줄바꿈 가운데 어디서 떨어졌는지 — eval/attrib.py.
 --dump는 화면·값 단위 결과를 남긴다(짝 비교·미탐 검수용, 값 글자는 쓰지 않는다).
 --ocr-cache에는 화면의 OCR 텍스트가 그대로 들어간다(평가셋은 가짜 값) — git이 무시하는 경로(out/, 저장소 밖)에만 둔다.
+--out은 값마다 한 줄인 TSV다: 정답 글자와 그 자리의 OCR 글자가 들어간다 — 미탐이 OCR 손실인지 탐지 누락인지, 오탐이 어떤 줄인지
+사람이 나눌 때 쓴다. 값 글자가 파일로 남으므로 --ocr-cache와 같은 경로 규칙을 따른다(추적 경로면 실행을 거부한다).
 """
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
 import json
 import os
@@ -107,10 +110,10 @@ def _git_commit() -> str:
 
 
 def _refuse_tracked(path: Path) -> None:
-    """OCR 캐시는 화면 텍스트를 담는다 — 저장소 안인데 git이 무시하지 않는 경로면 멈춘다(실수로 커밋되지 않게)."""
+    """OCR 캐시와 값별 TSV는 화면 텍스트를 담는다 — 저장소 안인데 git이 무시하지 않는 경로면 멈춘다(실수로 커밋되지 않게)."""
     try:
         if _git("check-ignore", "-q", str(path)).returncode == 1:
-            raise SystemExit(f"{path}: git이 무시하지 않는 경로다. OCR 캐시는 out/ 이나 저장소 밖에 둔다")
+            raise SystemExit(f"{path}: git이 무시하지 않는 경로다. 화면 텍스트가 든 파일(OCR 캐시·값별 TSV)은 out/ 이나 저장소 밖에 둔다")
     except (OSError, subprocess.SubprocessError):
         pass
 
@@ -126,7 +129,12 @@ def main() -> None:
     ap.add_argument("--ocr-cache", type=Path,
                     help="OCR 결과 JSON. 있으면 읽고 없으면 만든다 — 비교 실험이 같은 OCR을 쓰게. OCR 설정마다 파일을 따로 쓴다")
     ap.add_argument("--rec-lang", help="RapidOCR 인식 모델 언어(korean | en …). 생략하면 기본 엔진")
+    ap.add_argument("--out", type=Path,
+                    help="값별 결과 TSV: 정답 스팬마다 모드별 누출(1), 오탐 박스마다 위치, 둘 다 그 자리의 OCR 글자. "
+                         "정답 글자와 OCR 글자가 들어간다 — git이 무시하는 경로에만 쓴다")
     args = ap.parse_args()
+    if args.out:
+        _refuse_tracked(args.out)
     modes = args.modes.split(",")
     full = modes[-1]   # OCR 기준 미탐·지연은 마지막 모드(보통 full = 제품 경로)로 낸다
     want = {"rec_lang": args.rec_lang or "default", "ocr": os.environ.get("PIXELCLEAN_OCR", "auto"),
@@ -157,6 +165,7 @@ def main() -> None:
     stage_n, stage_read = Counter(), Counter()   # 미탐 단계 분해(full 모드) · 그중 OCR 무오류 값
     decoy_n, decoy_hit = 0, Counter()   # 가리면 안 된다고 라벨한 값(placeholder·hash_or_id 박스) · 그중 가린 것
     fp_rule = Counter()   # 오탐 박스를 낸 규칙(마지막 모드) — 글자는 남기지 않는다
+    out_rows = []   # --out: 미탐 원인(OCR 손실 vs 탐지 누락)과 오탐 유형을 사람이 나누는 데 쓴다
     digest = hashlib.sha256()
     if args.dump:
         args.dump.parent.mkdir(parents=True, exist_ok=True)
@@ -227,6 +236,10 @@ def main() -> None:
                    "spans": [{"span": k[0], "type": k[1], "boxes": len(bs),
                               **(dict(zip(("ocr_found", "ocr_exact", "ocr_dist", "len"), read[k])) if k in read else {})}
                              for k, bs in spans.items()]}
+            ocr_at = lambda boxes: " / ".join(ln.text for ln in seen if any(box_iou(ln.box, g) > 0 for g in boxes))
+            # ocr_exact: 값이 그대로 읽혔나(ocr_read, 공백 무시). 라벨에 text가 없으면 빈칸
+            rows_here = {k: ["gold", file, k[0], k[1], bs[-1].get("text", ""), kind, ocr_at([tuple(b["box"]) for b in bs]),
+                             int(read[k][1]) if k in read else ""] for k, bs in spans.items()} if args.out else {}
             for m in modes:
                 t0 = time.perf_counter()
                 found = detect(blocks, mode=m, scope=args.scope)
@@ -267,9 +280,16 @@ def main() -> None:
                     neg_boxes[m] += len(rects)
                 hit = [sid for sid, bs in decoys.items() if any(box_coverage(g, rects) >= 0.5 for g in bs)]
                 decoy_hit[m] += len(hit)
+                if args.out:
+                    for key in spans:
+                        rows_here[key].append(int(key[0] in missed))
+                    out_rows += [["fp", file, "", b.type, "", kind, ocr_at([b.box]), "", *[int(x == m) for x in modes],
+                                  f"reason={b.reason} box={[round(v) for v in b.box]}"]
+                                 for b in out if b.masked_by_default and all(box_iou(b.box, g) == 0 for g in all_gold)]
                 row["modes"][m] = {"missed": missed, "pred": len(rects), "fp": n_fp, "needs_review": n_review,
                                    "masked_area": round(a, 5), "excess_area": round(e, 5), **({"stages": stages} if stages else {}),
                                    **({"decoy_masked": hit} if hit else {}), **({"fp_rules": fp_rules} if fp_rules else {})}
+            out_rows += [r + [""] for r in rows_here.values()]
             if dump:
                 dump.write(json.dumps(row, ensure_ascii=False) + "\n")
     finally:   # 중간에 죽어도 그때까지의 OCR 결과와 덤프는 남긴다
@@ -329,6 +349,13 @@ def main() -> None:
              else "OCR은 캐시를 써서 재지 않았다"))
     if (args.dir / "missing.tsv").exists() or (args.dir.parent / "missing.tsv").exists():
         print("주의: 정답 박스는 자동 라벨(OCR 기반)이다. missing.tsv의 값은 박스가 없어 집계에서 빠져 있다 — 미탐률이 낙관적일 수 있다.")
+    if args.out:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        with args.out.open("w", encoding="utf-8", newline="") as fh:
+            w = csv.writer(fh, delimiter="\t", lineterminator="\n")
+            w.writerow(["kind", "file", "span", "type", "gold_text", "screen_kind", "ocr_text", "ocr_exact", *modes, "note"])
+            w.writerows(out_rows)
+        print(f"값별 결과: {args.out} (gold 행의 모드 칸 1 = 누출, fp 행의 모드 칸 1 = 그 모드의 오탐)")
     # docs/contracts.md 7절: time · git_commit · model_version · dataset · metrics. dataset 값은 이전 기록과 같은 형식으로 두고 폴더는 dir에
     with Path("runs.jsonl").open("a", encoding="utf-8") as fh:
         fh.write(json.dumps({"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "git_commit": _git_commit(),
