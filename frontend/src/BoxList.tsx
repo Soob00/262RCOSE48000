@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import type { LatencyMs } from "./api.ts";
 import { type Box, byPosition } from "./boxes.ts";
 import { LABEL_GROUPS, typeInfo } from "./taxonomy.ts";
+import { CategoryIcon } from "./CategoryIcon.tsx";
 
 const SOURCE_LABEL = {
   rule: "규칙",
@@ -142,7 +143,7 @@ export default function BoxList(props: Props) {
                     aria-label="내보낼 때 가리기"
                   />
                 )}
-                <span className="dot" style={{ background: info.color }} />
+                <CategoryIcon group={info.group} color={info.color} />
                 {labeling ? (
                   <select
                     className={`type-select${b.type === "manual" ? " missing" : ""}`}

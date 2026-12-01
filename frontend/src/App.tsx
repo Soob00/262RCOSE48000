@@ -20,6 +20,7 @@ import Viewer from "./Viewer.tsx";
 import { KeysHelp, MaskSettings, Segmented, TARGETS } from "./Controls.tsx";
 import ResultPanel, { BoxEditor } from "./ResultPanel.tsx";
 import { typeInfo } from "./taxonomy.ts";
+import { CategoryIcon } from "./CategoryIcon.tsx";
 
 const ACCEPTED = ["image/png", "image/jpeg", "image/webp"];
 const MAX_BYTES = 15 * 1024 * 1024; // 백엔드 상한과 같게. GET /meta가 생기면 limits.max_upload_bytes로 바꾼다
@@ -622,33 +623,33 @@ export default function App() {
       <div className="workspace">
         {image ? (
           <main className="canvas-area">
-            <div className="canvas-hint">
-              {loading
-                ? elapsed >= 5
-                  ? "평소보다 오래 걸리고 있습니다."
-                  : elapsed >= 2
-                    ? "조금만 더 기다려 주세요"
-                    : "민감정보를 검사하고 있습니다…"
-                : original
-                  ? "원본을 보고 있습니다 · 놓으면 가린 화면으로 돌아갑니다"
-                  : editing
-                    ? "빈 곳 드래그: 박스 추가 · 박스 클릭: 선택 · 모서리: 크기 조절"
-                    : "내보낼 이미지 미리보기"}
-              {loading && (
-                <button
-                  className="text-button"
-                  onClick={() => {
-                    pending.current?.abort();
-                    setLoading(false);
-                    setError(
-                      "검사를 취소했습니다. 다시 시도하거나 새 이미지를 선택해 주세요.",
-                    );
-                  }}
-                >
-                  취소
-                </button>
-              )}
-            </div>
+            {loading || (editing && !original) ? (
+              <div className="canvas-hint">
+                {loading
+                  ? elapsed >= 5
+                    ? "평소보다 오래 걸리고 있습니다."
+                    : elapsed >= 2
+                      ? "조금만 더 기다려 주세요"
+                      : "민감정보를 검사하고 있습니다…"
+                  : "빈 곳 드래그: 박스 추가 · 박스 클릭: 선택 · 모서리: 크기 조절"}
+                {loading && (
+                  <button
+                    className="text-button"
+                    onClick={() => {
+                      pending.current?.abort();
+                      setLoading(false);
+                      setError(
+                        "검사를 취소했습니다. 다시 시도하거나 새 이미지를 선택해 주세요.",
+                      );
+                    }}
+                  >
+                    취소
+                  </button>
+                )}
+              </div>
+            ) : (
+              <ViewNotice key={`${image.url}-${original}`} original={original} />
+            )}
             <Viewer
               editor={
                 !labeling && selectedBox ? (
@@ -821,7 +822,7 @@ export default function App() {
             </section>
             <section className="settings-section">
               <h3>찾을 항목</h3>
-              {["secret", "pii"].map((group) => (
+              {(["secret", "pii"] as const).map((group) => (
                 <div className="target-group" key={group}>
                   <h4>{group === "secret" ? "시크릿" : "개인정보"}</h4>
                   <div className="target-chips">
@@ -840,7 +841,7 @@ export default function App() {
                           )
                         }
                       >
-                        <i />
+                        <CategoryIcon group={group} />
                         {t.label}
                         <span aria-hidden="true">
                           {t.types.every((type) => excluded.includes(type))
@@ -1010,45 +1011,22 @@ export default function App() {
 }
 
 // 스크린샷 속 한 줄을 단색 막대로 가린 모양
-function Logo({ size = 22 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-      <rect
-        x="2.5"
-        y="3.5"
-        width="19"
-        height="17"
-        rx="3"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.6"
-      />
-      <rect
-        x="6"
-        y="7.6"
-        width="7"
-        height="1.8"
-        rx="0.9"
-        fill="currentColor"
-        opacity="0.5"
-      />
-      <rect
-        x="6"
-        y="11.2"
-        width="12"
-        height="3.4"
-        rx="0.6"
-        fill="var(--accent)"
-      />
-      <rect
-        x="6"
-        y="16.4"
-        width="9"
-        height="1.8"
-        rx="0.9"
-        fill="currentColor"
-        opacity="0.5"
-      />
-    </svg>
-  );
+function Logo({ size = 28 }: { size?: number }) {
+  return <img className="brand-mark" src="/pixelclean-logo.png" width={size} height={size} alt="" />;
+}
+
+function ViewNotice({ original }: { original: boolean }) {
+  const [visible, setVisible] = useState(true);
+  useEffect(() => {
+    const timer = setTimeout(() => setVisible(false), 2000);
+    return () => clearTimeout(timer);
+  }, []);
+
+  return visible ? (
+    <div className="canvas-hint view-notice" role="status">
+      {original
+        ? "원본을 보고 있습니다 · 놓으면 가린 화면으로 돌아갑니다"
+        : "내보낼 이미지 미리보기"}
+    </div>
+  ) : null;
 }
