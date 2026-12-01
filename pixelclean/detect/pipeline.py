@@ -5,6 +5,7 @@ import os
 import re
 from typing import Callable, Optional, Sequence, Union
 
+from pixelclean.detect.canon import ocr_canonical, to_raw
 from pixelclean.detect.filter import stage2
 from pixelclean.detect.rules import (_CONN_NO_AT, _PEM_END, _pem_body_line, conn_search, find_pem_across_blocks,
                                      find_share_links, stage0)
@@ -119,6 +120,18 @@ def _apply_policy(texts: list[str], spans: list[Span], scope: Scope, share_links
     return sorted(out, key=lambda s: (s.block, s.start))
 
 
+def _canonical_pass(text: str, block: int, mode: Mode, preset: Preset, use_struct: bool) -> list[Span]:
+    """OCR 구분자 잡음을 되돌린 뷰(canon.py)에서 다시 뽑은 후보를 원문 위치로 돌려준다 — 원문 후보와 합집합.
+    엔트로피는 원문에서만 본다: 뷰는 `password: x`를 `password:x`로 붙여 키까지 한 토큰이 될 수 있다."""
+    view, idx = ocr_canonical(text)
+    if view == text:
+        return []
+    spans = merge_spans(stage0(view, block=block, use_entropy=False, use_struct=use_struct))
+    if mode == "full":
+        spans = stage2(view, spans, preset)
+    return [sp.model_copy(update=dict(zip(("start", "end"), to_raw(sp.start, sp.end, idx)))) for sp in spans]
+
+
 def detect(blocks: Sequence[Union[Block, str]], mode: Mode = "full", preset: Preset = "balanced",
            stage1: Optional[Stage1Fn] = None, scope: Optional[Scope] = None) -> list[Span]:
     """mode가 ablation 플래그다: rules | rules+entropy | rules+struct | rules+ai | full(= 전부 + Stage 2).
@@ -144,6 +157,13 @@ def detect(blocks: Sequence[Union[Block, str]], mode: Mode = "full", preset: Pre
                                  + [sp for sp in cross_block if sp.block == i])
         if mode == "full":
             candidates = stage2(text, candidates, preset)
+        # 원문 판단이 우선이고 뷰는 원문이 못 덮은 자리만 채운다 — 원문 시크릿 스팬 안에 들어가는 뷰 후보는 버린다
+        # (같은 값을 뷰가 다시 판별하면 원문의 '확인 필요' 판정이 병합에서 덮였다). 단 원문 스팬이 엔트로피처럼 경계가
+        # 부정확하고 뷰 후보가 정확한 규칙이면 뷰 후보를 남긴다 — 키까지 한 덩어리인 `token-값`은 공유 링크 정책(D4)에서 지워진다
+        candidates = merge_spans(candidates + [
+            c for c in _canonical_pass(text, i, mode, preset, use_struct)
+            if not any(r.type not in AUX_TYPES and r.start <= c.start and c.end <= r.end
+                       and (_precise_rule(r) or not _precise_rule(c)) for r in candidates)])
         result += extend_wrapped(text, candidates, next_line=not geometric)
     scope = scope or default_scope()
     if geometric:
@@ -173,8 +193,8 @@ def extend_wrapped(text: str, spans: list[Span], next_line: bool = True) -> list
     줄바꿈을 판단한다. 문자열만으로는 그 증거가 없어 .env 다음 줄의 키를 꼬리로 붙였다."""
     out = sorted(spans, key=lambda s: s.start)
     for k, sp in enumerate(out):
-        if sp.type not in SECRET_TYPES or sp.end - sp.start < _MIN_SPAN_FOR_EXTEND:
-            continue
+        if sp.type not in SECRET_TYPES or sp.end - sp.start < _MIN_SPAN_FOR_EXTEND or sp.rule_id == "pem-block":
+            continue   # PEM 본문은 BEGIN~END가 전부다 — 다음 줄(`.--END`)을 꼬리로 붙이지 않는다 (rules-v3.9)
         limit = out[k + 1].start if k + 1 < len(out) else len(text)
         end = sp.end
         # 1) 줄바꿈 직후의 값 조각 (접속 문자열 `…:3` ↵ `306/app`)
@@ -374,8 +394,9 @@ def continue_wrapped_lines(blocks: list[Block], spans: list[Span], preset: Prese
         chained = "\n" in blocks[sp.block].text[sp.start:sp.end]   # 값이 이미 두 줄에 걸쳐 있다
         for _ in range(_MAX_WRAP_LINES):
             j = None if k is None else _wrap_below(lines, k, max_right, screen, x_hang=x_hang, need_full=not dangling)
-            piece = None if j is None else (sp.rule_id == "pem-block" and pem_tail(j)) or head_piece(j, relax, hard(k, j), dangling,
-                                                                                                     chained)
+            # PEM 본문은 짧은 base64 꼬리(pem_tail)만 잇는다 — head_piece는 점으로 읽힌 END 줄(`.--END`)을 꼬리로 붙였다 (rules-v3.9)
+            piece = None if j is None else pem_tail(j) if sp.rule_id == "pem-block" else head_piece(j, relax, hard(k, j), dangling,
+                                                                                                    chained)
             if piece is None or covered(lines[j][0], *piece):
                 break
             out.append(sp.model_copy(update={"block": lines[j][0], "start": piece[0], "end": piece[1],

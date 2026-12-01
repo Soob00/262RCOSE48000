@@ -115,6 +115,32 @@ def _bearer_slot(sp: Span, cand: str) -> bool:
             and sum(bool(re.search(p, v)) for p in (r"[a-z]", r"[A-Z]", r"\d")) >= 2)
 
 
+# 키 이름이 값이 해시·ID임을 밝힌다: commit_sha, image_digest, etag, checksum, request_id, deviceId …
+_HASHY_KEY = re.compile(r"(?i)sha\d*|hash|digest|checksum|commit|etag|fingerprint|uuid|guid|integrity|nonce|(?:^|[_\-.])ids?$|[a-z]Ids?$")
+
+
+def _keyed_slot(text: str, sp: Span) -> bool:
+    """구조 생성기가 키 이름 자리(할당·라벨·헤더·플래그·URL 파라미터·표 머리글)에서 뽑은 값인가, 그리고 그 키가 해시·ID 이름이 아닌가.
+    키는 같은 줄 값 앞의 마지막 단어, 값이 줄 맨 앞이면 윗줄의 마지막 단어(`client_secret=` ↵ 값)."""
+    from pixelclean.detect.rules.structural import _NOT_SECRET_NAME, _codeish, _secretish, literal_password_slot
+    v = text[sp.start:sp.end].strip("\"'`")
+    ls = text.rfind("\n", 0, sp.start) + 1
+    # 해시처럼 생긴(16자 이상, 숫자 있음) 적어 둔 값만 — 상수 참조 `{"X-Api-Key": API_KEY}`, 경로 `invoices/nov.pdf`, 코드 할당
+    # `lp2bs_signature = lp2bp_signature`는 아니다. 적어 둔 값 판정은 D3와 같은 literal_password_slot, 값이 줄 맨 앞이면 윗줄이 `키=`·`키:`로 끝날 때
+    if not (sp.rule_id or "").startswith(("struct-", "layout-")) or len(v) < 16 or not _secretish(v) or not re.search(r"\d", v):
+        return False
+    if any(_codeish(piece) for piece in re.split(r"[:\s]+", v) if piece):
+        return False   # 줄바꿈 잇기가 붙인 `antlr4.BufferedTokenStream…` ↵ `:param` — 조각이 코드 식(점 경로·호출)이다
+    prev = text[text.rfind("\n", 0, ls - 1) + 1:ls].rstrip() if ls > 0 else ""
+    if not (literal_password_slot(text, sp.start, sp.end) or (not text[ls:sp.start].strip("\"'` ") and re.search(r"[A-Za-z]\w*\s*[:=]$", prev))):
+        return False
+    words = re.findall(r"[A-Za-z][\w.\-]*", text[max(ls, sp.start - 60):sp.start])
+    if not words and ls > 0:
+        words = re.findall(r"[A-Za-z][\w.\-]*", text[max(text.rfind("\n", 0, ls - 1) + 1, ls - 60):ls])
+    # 페이지 토큰·커서·상태값 이름(`next_page_token`, `sync_token`)도 시크릿 키 이름이 아니다 — secret_key_name과 같은 목록 (병합 v3.13)
+    return not (words and (_HASHY_KEY.search(words[-1]) or _NOT_SECRET_NAME.search(words[-1])))
+
+
 def _exempt_slot(sp: Span, cand: str) -> bool:
     from pixelclean.detect.rules.structural import _pw_shape, _weak_slot_value
     rid = sp.rule_id or ""
@@ -273,13 +299,16 @@ def stage2(text: str, spans: list[Span], preset: str = "balanced", model_path: P
             # 판별기 주 학습 데이터(MSR)와 자리 증거가 어긋나는 곳이고, 틀렸을 때 비용이 비대칭이다(CLI mask에는 검수가 없다).
             # 적어 둔 값(리터럴)일 때만 — 코드의 `password = username`·`kwargs[`는 판별기 판정을 따른다
             out.append(sp.model_copy(update={"confidence": round(max(g, 0.05), 4), "reason": "needs_review"}))
-        elif sp.type in ("api_key", "token") and ((i > p and (_secret_key_slot(key, cand) or _bearer_slot(sp, cand)))
-                                                   or (_bearer_slot(sp, cand) and cand.lstrip("\"'`").startswith("eyJ"))):
+        elif (sp.type in ("api_key", "token") and ((i > p and (_secret_key_slot(key, cand) or _bearer_slot(sp, cand)))
+                                                    or (_bearer_slot(sp, cand) and cand.lstrip("\"'`").startswith("eyJ")))
+              or i > p and _keyed_slot(text, sp)):
             # 룰북 v3.8.1 2절 단서: 해시처럼 생겨도 시크릿 키 이름 바로 뒤에 있으면 가린다(`client_secret = 9f8e…`).
             # 판별기는 값의 모양만으로 hex 40자를 해시로 내린다 — 잡음 벤치마크에서 `client_secret = <hex 40>`의 46%(11/24).
             # `Authorization: Bearer 값`도 같은 자리다(룰북 토큰 행): OCR이 JWT의 점을 틀리면 형식 규칙이 빠지고 머리 조각만 남아 해시로 내려갔다.
             # D3와 같은 방식으로 가리되 확인 필요로 표시한다. 예시값으로 본 것(p ≥ i)은 건드리지 않는다 — 단, Bearer 자리의 `eyJ…`는
             # JWT의 머리 조각이다(base64로 쓴 `{"`). 모든 JWT가 같은 글자로 시작해 판별기가 예시값으로 보기도 한다 (v3.11)
+            # _keyed_slot(rules-v3.9)은 같은 단서를 키 이름 목록이 아니라 자리로 본다: 구조 생성기가 키 이름 자리에서 뽑은, 적어 둔 값이고
+            # 키 이름이 해시·ID임을 밝히지 않으면(`commit_sha`, `digest`, `*_id`) 가린다 — 목록에 없는 키 이름(레드팀 16진수 값)까지
             out.append(sp.model_copy(update={"confidence": round(max(g, 0.05), 4), "reason": "needs_review"}))
         elif p >= i:
             out.append(sp.model_copy(update={"type": "placeholder", "confidence": round(p, 4)}))

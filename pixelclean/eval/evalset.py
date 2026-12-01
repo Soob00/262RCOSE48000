@@ -136,6 +136,11 @@ def main() -> None:
         _refuse_tracked(args.ocr_cache)
         if args.ocr_cache.exists():
             meta, cache = load_cache(args.ocr_cache, want)
+    # 판별기 경로는 실행 폴더 기준이라 저장소 밖에서 돌리면 모델 없이 규칙식 대체 판별로 조용히 돈다(2026-11-24 레드팀 1차 실행이 그랬다)
+    from pixelclean.detect.filter import CROSS_MODEL, DEFAULT_MODEL
+    if "full" in modes and not CROSS_MODEL and not DEFAULT_MODEL.exists():
+        raise SystemExit(f"판별기 모델 {DEFAULT_MODEL.resolve()}이 없다 — full 모드가 규칙식 대체 판별로 돈다. "
+                         "저장소 루트에서 실행하거나 PIXELCLEAN_STAGE2_MODEL을 지정할 것")
     engine = None
     for m in modes:   # 규칙·판별기 지연 로딩을 지연 통계에서 뺀다
         detect(["warmup PASSWORD=Qw8zx21kLm"], mode=m, scope=args.scope)
@@ -207,7 +212,10 @@ def main() -> None:
                     ocr_exact += r[1]
                     ocr_dist += min(r[2], r[3])
                     ocr_len += r[3]
-            links = [tuple(b["box"]) for b in ann["boxes"] if b["type"] == "share_link"]   # D4 정답(라벨 전용 타입)
+            links = defaultdict(list)   # D4 정답(라벨 전용 타입). 줄바꿈된 링크도 한 개로 센다(미탐과 같은 스팬 단위)
+            for b in ann["boxes"]:
+                if b["type"] == "share_link":
+                    links[b["span_id"]].append(tuple(b["box"]))
             decoys = defaultdict(list)   # 함정 값: 예시값·해시라고 라벨한 박스 — 가리면 오탐이다
             for b in ann["boxes"]:
                 if b["type"] in AUX_TYPES:
@@ -228,8 +236,8 @@ def main() -> None:
                 n_review = sum(b.reason == "needs_review" for b in out)
                 review_n[m] += n_review
                 gray_links = [b.box for b in out if b.reason == "share_link"]
-                link_gray[m] += sum(box_coverage(g, gray_links) >= OVERLAP for g in links)
-                link_masked[m] += sum(any(box_iou(p, g) > 0 for p in rects) for g in links)
+                link_gray[m] += sum(all(box_coverage(g, gray_links) >= OVERLAP for g in bs) for bs in links.values())
+                link_masked[m] += sum(any(box_iou(p, g) > 0 for p in rects for g in bs) for bs in links.values())
                 missed, stages, tr = [], {}, None
                 for key, bs in spans.items():
                     cover = [box_coverage(tuple(b["box"]), rects) for b in bs]

@@ -17,12 +17,13 @@ from __future__ import annotations
 
 from pixelclean.blocks.backmap import _x_range
 from pixelclean.detect.filter import stage2
-from pixelclean.detect.pipeline import (_apply_policy, _normalize_block, continue_wrapped_lines, extend_wrapped, merge_spans)
+from pixelclean.detect.pipeline import (_apply_policy, _canonical_pass, _normalize_block, _precise_rule, continue_wrapped_lines,
+                                        extend_wrapped, merge_spans)
 from pixelclean.detect.rules import find_pem_across_blocks, stage0
 from pixelclean.detect.rules.structural import (find_chat_answer_candidates, find_chat_lone_candidates,
                                                find_layout_candidates, find_neighbor_context_candidates)
 from pixelclean.eval.metrics import OVERLAP, box_iou
-from pixelclean.schema import SECRET_TYPES, Block, Span
+from pixelclean.schema import AUX_TYPES, SECRET_TYPES, Block, Span
 
 STAGES = ("ocr_line", "wrap_tail", "ocr_misread", "no_candidate", "stage2_entropy", "stage2", "policy", "narrow")
 LABELS = {"ocr_line": "OCR 줄 미검출", "wrap_tail": "줄바꿈 꼬리", "ocr_misread": "OCR 오독", "no_candidate": "후보 없음",
@@ -44,6 +45,11 @@ def trace(blocks: list[Block], preset: str = "balanced", scope: str = "mvp") -> 
         cands = stage0(text, block=i, use_entropy=True, use_struct=True) + [sp for sp in cross if sp.block == i]
         raw += cands
         kept = stage2(text, merge_spans(cands), preset)
+        # OCR 잡음을 되돌린 뷰(canon.py)에서 다시 뽑은 후보 — 원문이 못 덮은 자리만 채운다(pipeline.detect와 같은 조건)
+        view = _canonical_pass(text, i, "full", preset, True)
+        raw += view
+        kept = merge_spans(kept + [c for c in view if not any(r.type not in AUX_TYPES and r.start <= c.start and c.end <= r.end
+                                                              and (_precise_rule(r) or not _precise_rule(c)) for r in kept)])
         judged += kept
         wrapped += extend_wrapped(text, kept, next_line=False)
     wrapped = continue_wrapped_lines(list(blocks), wrapped, preset, scope)

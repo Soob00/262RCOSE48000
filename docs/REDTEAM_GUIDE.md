@@ -214,6 +214,8 @@ redteam/
   - 경위: `rules-v3.8.1`(`ce6a621`, 2026-11-06)이 세트 도착(R1 11-10, R2 11-14)보다 먼저 푸시됐다. 세트를 열기 전 코드 리뷰에서
     결함 5건이 나와 고치고 다시 동결했다(MODEL_CARD §3-3). 그동안 본 것은 구조 검사 결과와 종류별 개수뿐이고, 이미지와 값은 열지 않았다.
   - 동결 뒤의 커밋은 `git diff bc99f0a HEAD -- pixelclean/detect pixelclean/blocks pixelclean/ocr models`가 비어 있어야 한다.
+  - 같은 세트를 `rules-v3.8.1`(`ce6a621`)로 잰 기록이 따로 있다(2026-11-24, 김용재). 두 판의 수치는 거의 같다 — 실사용 미탐 50/523 대 49/523
+    (v3.8.1 → v3.8.2의 수정 5건은 이 세트에 해당 사례가 없다).
 - 세트마다 따로 돌린다. 내보낸 JSON에는 `split` 필드가 없으므로 `--split all`로 돌린다.
   ```
   .venv/bin/python scripts/harness.py redteam --set R1 --dir redteam/R1/real      # 동결판 확인 → 구조 검사 → 평가 → 장부 기록 (docs/HARNESS.md)
