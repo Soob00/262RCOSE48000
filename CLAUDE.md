@@ -58,7 +58,8 @@ PIXELCLEAN_MSR_WINDOWS=<창 폴더> .venv/Scripts/python -m pixelclean.detect.fi
 .venv/Scripts/python -m pixelclean.eval.msr --split test       # MSR 2026 벤치마크 — PIXELCLEAN_MSR_DIR 필요(저장소 밖)
 .venv/Scripts/python -m pixelclean.eval.evalset --dir evalset/v4dev --split all --dump out/v4dev.jsonl --ocr-cache out/v4dev_ko.json   # 실화면 평가: 미탐(구간)·OCR 기준 미탐·OCR 통계·지연
 .venv/Scripts/python -m pixelclean.detect.model.train --train data/synth_v1.jsonl   # Stage 1 (GPU 권장)
-.venv/Scripts/python -m uvicorn pixelclean.server.app:app --port 8000
+.venv/Scripts/python -m pixelclean.server --open                # 로컬 실행기: 127.0.0.1:8000만, 접속 기록·웹소켓·프록시 머리말 끔, 빌드된 화면(frontend/dist)까지
+.venv/Scripts/python -m uvicorn pixelclean.server.app:app --port 8000 --no-access-log --ws none   # uvicorn으로 직접 띄울 때(빌드된 화면이 있으면 화면도 내준다. Windows·파이썬 3.12 이상에서는 강제 종료도 열린 연결(돌던 분석 등)을 기다린다 — 실행기 권장)
 # 프론트는 frontend/ 에 담당자가 새로 만든다(docs/FRONTEND_REQUEST.md). 개발 프록시 /api → :8000
 ```
 
@@ -70,7 +71,10 @@ PIXELCLEAN_MSR_WINDOWS=<창 폴더> .venv/Scripts/python -m pixelclean.detect.fi
 `PIXELCLEAN_SCOPE`(mvp(기본) = 개발 시크릿만 낸다 | all = 개인정보 박스도. 합성 평가(ablation·e2e)는 코드에서 all을 쓴다),
 `PIXELCLEAN_OCR_THREADS`(OCR 추론 스레드, 기본 4 — 노트북 하이브리드 CPU에서 모든 코어보다 약 20% 빠름. 0 이하면 엔진 기본값),
 `PIXELCLEAN_ALLOW_NO_STAGE2`(1이면 판별기 모델 없이도 서버를 띄운다 — 기본은 모델이 없으면 기동 실패, 2026-12-01),
-`PIXELCLEAN_TIMEOUT_S`(서버의 요청 한 건 분석 제한, 기본 30초 — 분석을 작업 프로세스에서 돌리고 넘기면 죽인 뒤 504. 0 이하면 제한 없이 서버 프로세스 안에서, `server/worker.py`).
+`PIXELCLEAN_TIMEOUT_S`(서버의 요청 한 건 분석 제한, 기본 30초 — 분석을 작업 프로세스에서 돌리고 넘기면 죽인 뒤 504. 0 이하면 제한 없이 서버 프로세스 안에서, `server/worker.py`),
+`PIXELCLEAN_WEB_DIR`(서버가 `/`에서 내줄 빌드된 화면 폴더, 기본 `frontend/dist`), `PIXELCLEAN_ALLOWED_HOSTS`(이 컴퓨터 밖 주소로도 받을 때 Host 목록, 이름이나 IP만 포트 없이 —
+서버는 기본으로 이 컴퓨터에서 온 연결·루프백 Host·이 컴퓨터의 페이지 Origin만 받고 나머지와 프록시 머리말(X-Forwarded-For 등)이 붙은 요청은
+403, `server/guards.py`. 이 값을 정하면 다른 기기의 연결도 받는다(인증 없음). 다른 출처는 `PIXELCLEAN_CORS`에 하나씩(`*`는 아무 출처도 열지 않는다), 둘 다 쉼표 구분).
 
 **탐지 코드를 고칠 때**: [docs/RULEBOOK_TRACE.md](docs/RULEBOOK_TRACE.md)에서 그 수정이 지키게 할 룰북 행을 먼저 찾는다. 행이 없으면 코드가 아니라
 룰북 안건이다. `tests/test_rulebook.py`(룰북 대조)가 깨지면 룰북을 어긴 것이다. 무엇을 고칠지는 평가의 "미탐 단계"와 잡음 벤치마크로 정한다.
@@ -88,7 +92,8 @@ rules-v3.13([docs/MERGE_v3.13.md](docs/MERGE_v3.13.md))에 판별기 모델 경�
 - `detect/model/` — Stage 1 학습·추론, `detect/filter/` — Stage 2 피처·LightGBM
 - `data/` — `label_map.yaml`, `to_char_bio.py`, `loaders/`, `augment.py`, `synth/`
 - `eval/` — `metrics.py`, `ablation.py`(텍스트), `e2e.py`(이미지)
-- `server/app.py` — `/detect`, `/eval/batch`, `/health`
+- `server/app.py` — `/detect`, `/meta`, `/eval/batch`, `/health`(`/api/x`로도). `decode.py`(업로드 → RGB: 형식·EXIF 방향·투명),
+  `span_ids.py`(박스 id·span_id), `guards.py`(로컬 전용·본문 상한), `worker.py`(시간 제한 작업 프로세스), `__main__.py`(로컬 실행기)
 
 ## 탐지 결과 스키마
 
@@ -100,7 +105,7 @@ rules-v3.13([docs/MERGE_v3.13.md](docs/MERGE_v3.13.md))에 판별기 모델 경�
 }
 ```
 
-좌표는 원본 이미지 픽셀 기준. 줄바꿈으로 나뉜 스팬은 라인별 박스 여러 개로 낸다.
+좌표는 브라우저가 디코드한 그림(EXIF 방향 적용)의 픽셀 기준(계약 2절 좌표계). 줄바꿈으로 나뉜 스팬은 라인별 박스 여러 개로 낸다.
 
 ## KPI
 
