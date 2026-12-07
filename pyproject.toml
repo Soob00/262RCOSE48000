@@ -17,7 +17,11 @@ dependencies = [
 [project.optional-dependencies]
 ocr = ["rapidocr>=3.4", "onnxruntime>=1.18"]
 paddle = ["paddleocr>=3.0", "paddlepaddle>=3.0"]
-server = ["fastapi>=0.110", "uvicorn[standard]>=0.29", "python-multipart>=0.0.9"]
+# starlette 하한: 1.1.0 미만은 빌드된 화면을 내주는 StaticFiles 쪽 보안 결함이 있다 — Range 머리말 O(n²) 처리(CVE-2025-62727, 0.49.1에서 고침),
+# Windows UNC 경로로 SSRF·NTLM 자격 증명 유출(CVE-2026-48818, 1.1.0에서 고침). 예전 venv는 설치 줄(pip install -e ".[...]")을 다시 돌린다.
+# idna: 서버가 직접 쓴다(적힌 국제 도메인 이름을 브라우저와 같은 punycode로 — server/guards.py. 받은 머리말에는 쓰지 않는다).
+# anyio를 따라 이미 깔린다. 3.17부터 긴 입력을 바로 거절한다 — 3.13 이하는 1MB 입력 하나에 2~3초가 걸렸다
+server = ["fastapi>=0.110", "starlette>=1.1.0", "uvicorn[standard]>=0.29", "python-multipart>=0.0.9", "idna>=3.17"]
 synth = ["faker>=25", "playwright>=1.44"]
 # datasets는 쓰지 않는다 — 설치돼 있으면 Trainer가 import해서 huggingface-hub 버전 충돌을 낸다(2026-10-11 서버에서 실제 발생).
 # 드라이버 535(CUDA 12.2) 서버: torch는 cu121 휠(2.5.1), transformers는 4.x를 쓸 것 — 5.x는 torch 2.6+ 필요.
@@ -28,7 +32,9 @@ dev = ["pytest>=8", "httpx>=0.27"]
 include = ["pixelclean*"]
 
 [tool.setuptools.package-data]
-pixelclean = ["detect/rules/gitleaks.toml", "data/label_map.yaml"]
+# 실행 중에 읽는 데이터 파일 — 빠지면 편집 모드가 아닌 설치(pip install .·휠)에서 import부터 실패한다
+pixelclean = ["taxonomy.yaml", "config/presets.yaml", "detect/rules/gitleaks.toml", "data/label_map.yaml",
+              "data/synth/ko_carriers.jsonl"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

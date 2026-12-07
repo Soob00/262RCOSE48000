@@ -1,4 +1,4 @@
-"""모델 → 백엔드 → 프론트 계약. 좌표는 전부 원본 이미지 픽셀 기준."""
+"""모델 → 백엔드 → 프론트 계약. 좌표는 전부 분석한 그림의 픽셀 기준이다 — 서버는 브라우저처럼 EXIF 방향을 적용한 그림(계약 2절 좌표계)."""
 from __future__ import annotations
 
 import hashlib
@@ -12,7 +12,9 @@ from pydantic import AfterValidator, BaseModel, Field
 NL = "\n"
 NL_TOKEN = "[NL]"
 
-SCHEMA_VERSION = "1.3"   # 1.3: review(확인 알림 영역) 추가 — 2026-12-01
+# 1.3: review(확인 알림 영역) 추가 — 2026-12-01
+# 1.4: id·span_id를 서버가 채움, GET /meta, /api 경로, EXIF 방향·투명 배경 처리, 403(이 컴퓨터 밖 요청) — 2026-12-03
+SCHEMA_VERSION = "1.4"
 TAXONOMY_PATH = Path(__file__).with_name("taxonomy.yaml")
 _TAXONOMY_BYTES = TAXONOMY_PATH.read_bytes()
 TAXONOMY_SHA256 = hashlib.sha256(_TAXONOMY_BYTES).hexdigest()
@@ -108,7 +110,7 @@ class DetectedBox(BaseModel):
 class ReviewRegion(BaseModel):
     """가리지는 않았지만 사용자가 직접 확인해야 할 곳 — OCR이 흐리거나 작은 글씨를 자신 없게 읽은 줄(pixelclean/review.py)."""
 
-    box: tuple[float, float, float, float]  # x, y, w, h (원본 픽셀)
+    box: tuple[float, float, float, float]  # x, y, w, h (분석한 그림의 픽셀 — 계약 2절 좌표계)
     reason: Literal["low_ocr_confidence"] = "low_ocr_confidence"
 
 
@@ -125,3 +127,36 @@ class DetectResponse(BaseModel):
     latency_ms: LatencyMs
     image_size: tuple[int, int]  # width, height
     review: list[ReviewRegion] = Field(default_factory=list)  # 비어 있으면 알림 없음 (1.3)
+
+
+class Limits(BaseModel):
+    max_upload_bytes: int
+    max_pixels: int
+
+
+class TaxonomyClass(BaseModel):
+    """taxonomy.yaml의 클래스 한 항목 그대로(계약 1절)."""
+
+    id: str
+    group: Literal["secret", "pii", "aux"]
+    tier: Literal["primary", "secondary", "aux"]
+    masked_by_default: bool
+    label_ko: str
+    color: str
+
+
+class MetaResponse(BaseModel):
+    """GET /meta (1.4). 프론트가 시작할 때 한 번 받는 설정. 전부 단일 출처(taxonomy.yaml·presets.yaml·서버 상한)에서 만든다."""
+
+    schema_version: str = SCHEMA_VERSION
+    model_version: str
+    scope: Scope
+    types: list[str]   # 이 범위(scope)에서 서버가 낼 수 있는 박스 타입, taxonomy 순서. mvp면 개인정보 타입이 빠진다
+    formats: list[str]   # 받는 이미지 MIME 타입
+    limits: Limits
+    presets: list[str]
+    default_preset: str
+    modes: list[str]
+    default_mode: str
+    feedback_enabled: bool = False   # POST /feedback은 아직 없다(계약 2절)
+    taxonomy: list[TaxonomyClass]
