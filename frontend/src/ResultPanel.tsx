@@ -1,6 +1,6 @@
 import { useEffect, type ReactNode } from "react";
-import type { Box, Rect } from "./boxes.ts";
-import { byPosition } from "./boxes.ts";
+import { byPosition, type Box } from "./boxes.ts";
+import { needsReviewBox } from "./photos.ts";
 import { LABEL_GROUPS, typeInfo } from "./taxonomy.ts";
 import { CategoryIcon } from "./CategoryIcon.tsx";
 import type { LatencyMs } from "./api.ts";
@@ -18,11 +18,11 @@ export default function ResultPanel({
   editing,
   latency,
   settings,
+  reviewCount,
   onSelect,
   onToggle,
   onDelete,
   onType,
-  onRect,
   onAll,
   onEdit,
   onAdd,
@@ -32,33 +32,53 @@ export default function ResultPanel({
   editing: boolean;
   latency: (LatencyMs & { roundtrip: number }) | null;
   settings: ReactNode;
+  reviewCount: number;
   onSelect: (id: string) => void;
   onToggle: (id: string) => void;
   onDelete: (id: string) => void;
   onType: (id: string, type: string) => void;
-  onRect: (id: string, rect: Rect) => void;
   onAll: (to: "on" | "off") => void;
   onEdit: () => void;
   onAdd: () => void;
 }) {
-  const rows = [
-    ...new Map([...boxes].sort(byPosition).map((b) => [b.spanId, b])).values(),
-  ];
+  // 줄바꿈된 항목은 한 줄만 불확실해도 전체 목록에서 확인이 필요하다.
+  const spans = new Map<string, Box[]>();
+  for (const box of [...boxes].sort(byPosition)) {
+    const span = spans.get(box.spanId);
+    if (span) span.push(box);
+    else spans.set(box.spanId, [box]);
+  }
+  const rows = [...spans.values()];
   const active = boxes.find((b) => b.id === selected);
-  const count = rows.filter((b) => b.masked).length;
+  const count = rows.filter(([b]) => b.masked).length;
   useEffect(() => {
-    if (active)
+    if (!editing && active)
       document
         .getElementById(`detection-${active.spanId}`)
         ?.scrollIntoView({ block: "nearest" });
-  }, [active?.spanId]);
+  }, [active?.spanId, editing]);
   return (
     <aside className="side-panel" aria-label="탐지 결과">
       <section className="result-summary">
         <h2>
           <span className="scan-mark">⌗</span> {count}개 항목을 가렸습니다
         </h2>
-        <p>자동 탐지는 놓칠 수 있으니 복사 전에 한 번 확인해 주세요.</p>
+        <p>
+          자동 탐지가 놓친 곳이 없는지 저장하거나 복사하기 전에 확인해 주세요.
+        </p>
+        {reviewCount > 0 && (
+          <div className="review-alert">
+            <strong>작거나 흐린 글자 {reviewCount}곳</strong>
+            <p>
+              자동 탐지가 놓쳤을 수 있습니다. 점선 영역을 직접 확인해 주세요.
+            </p>
+            {!editing && (
+              <button className="text-button" onClick={onEdit}>
+                편집에서 확인하기 →
+              </button>
+            )}
+          </div>
+        )}
         {latency && (
           <details className="timing">
             <summary>처리 {(latency.roundtrip / 1000).toFixed(2)}초</summary>
@@ -70,6 +90,14 @@ export default function ResultPanel({
           </details>
         )}
       </section>
+      {editing && active && (
+        <BoxEditor
+          active={active}
+          onDelete={onDelete}
+          onType={onType}
+          onToggle={onToggle}
+        />
+      )}
       {settings}
       <section>
         <div className="section-heading">
@@ -97,7 +125,7 @@ export default function ResultPanel({
         )}
         {(["secret", "pii", "manual", "aux"] as const).map((group) => {
           const items = rows.filter(
-            (b) =>
+            ([b]) =>
               (b.source === "manual" ? "manual" : typeInfo(b.type).group) ===
               group,
           );
@@ -117,53 +145,44 @@ export default function ResultPanel({
                 <span>{items.length}</span>
               </h4>
               <ul>
-                {items.map((b) => (
-                  <li
-                    key={b.spanId}
-                    id={`detection-${b.spanId}`}
-                    className={`detection-row ${active?.spanId === b.spanId ? "selected" : ""}`}
-                  >
-                    <button
-                      className="row-select"
-                      onClick={() => onSelect(b.id)}
-                      aria-pressed={active?.spanId === b.spanId}
+                {items.map((span) => {
+                  const [b] = span;
+                  return (
+                    <li
+                      key={b.spanId}
+                      id={`detection-${b.spanId}`}
+                      className={`detection-row ${active?.spanId === b.spanId ? "selected" : ""}`}
                     >
-                      <strong>{typeInfo(b.type).label}</strong>
-                      <small>
-                        {b.confidence !== null
-                          ? `${Math.round(b.confidence * 100)}% · ${SOURCE[b.source]}${b.confidence < 0.7 || b.reason === "needs_review" ? " · 확인 필요" : ""}`
-                          : `${Math.round(b.box[2])} × ${Math.round(b.box[3])} px`}
-                      </small>
-                      <small>
-                        {boxes.filter((x) => x.spanId === b.spanId).length > 1
-                          ? `${boxes.filter((x) => x.spanId === b.spanId).length}개 영역 · `
-                          : ""}
-                        {b.masked ? "가려짐" : "가려지지 않음"}
-                      </small>
-                    </button>
-                    <Switch
-                      checked={b.masked}
-                      label={`${typeInfo(b.type).label} 가리기`}
-                      onChange={() => onToggle(b.id)}
-                    />
-                  </li>
-                ))}
+                      <button
+                        className="row-select"
+                        onClick={() => onSelect(b.id)}
+                        aria-pressed={active?.spanId === b.spanId}
+                      >
+                        <strong>{typeInfo(b.type).label}</strong>
+                        <small>
+                          {b.confidence !== null
+                            ? `${Math.round(b.confidence * 100)}% · ${SOURCE[b.source]}`
+                            : `${Math.round(b.box[2])} × ${Math.round(b.box[3])} px`}
+                          {span.some(needsReviewBox) && " · 확인 필요"}
+                        </small>
+                        <small>
+                          {span.length > 1 && `${span.length}개 영역 · `}
+                          {b.masked ? "가려짐" : "가려지지 않음"}
+                        </small>
+                      </button>
+                      <Switch
+                        checked={b.masked}
+                        label={`${typeInfo(b.type).label} 가리기`}
+                        onChange={() => onToggle(b.id)}
+                      />
+                    </li>
+                  );
+                })}
               </ul>
             </div>
           );
         })}
       </section>
-      {editing && active && (
-        <div className="mobile-editor">
-          <BoxEditor
-            active={active}
-            onDelete={onDelete}
-            onType={onType}
-            onRect={onRect}
-            onToggle={onToggle}
-          />
-        </div>
-      )}
       {!editing && (
         <section className="edit-prompt">
           <h3>놓친 부분이 있나요?</h3>
@@ -177,17 +196,15 @@ export default function ResultPanel({
   );
 }
 
-export function BoxEditor({
+function BoxEditor({
   active,
   onDelete,
   onType,
-  onRect,
   onToggle,
 }: {
   active: Box;
   onDelete: (id: string) => void;
   onType: (id: string, type: string) => void;
-  onRect: (id: string, rect: Rect) => void;
   onToggle: (id: string) => void;
 }) {
   return (
@@ -201,10 +218,6 @@ export function BoxEditor({
           삭제
         </button>
       </div>
-      <p className="reason">
-        근거: {SOURCE[active.source]}
-        {active.source !== "manual" && " · 상세 근거는 제공되지 않습니다"}
-      </p>
       <label className="field">
         종류
         <select
@@ -232,24 +245,7 @@ export function BoxEditor({
           onChange={() => onToggle(active.id)}
         />
       </div>
-      <div className="rect-fields">
-        {["X", "Y", "너비", "높이"].map((label, i) => (
-          <label key={label}>
-            {label}
-            <input
-              type="number"
-              min={i < 2 ? 0 : 6}
-              value={Math.round(active.box[i])}
-              onChange={(e) => {
-                const rect = [...active.box] as Rect;
-                rect[i] = Number(e.target.value);
-                onRect(active.id, rect);
-              }}
-            />
-          </label>
-        ))}
-      </div>
-      <small>좌표와 크기를 입력하거나 이미지에서 드래그하세요.</small>
+      <small>박스를 끌어 옮기고 모서리를 끌어 크기를 조절하세요.</small>
     </section>
   );
 }

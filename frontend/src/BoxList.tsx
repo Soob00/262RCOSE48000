@@ -34,8 +34,8 @@ interface Props {
 export default function BoxList(props: Props) {
   const [showValues, setShowValues] = useState(false);
   const { boxes, selected, picked, loading, labeling, latency, panel } = props;
-  const lines = new Map<string, number>();
-  for (const b of boxes) lines.set(b.spanId, (lines.get(b.spanId) ?? 0) + 1);
+  const regions = new Map<string, number>();
+  for (const b of boxes) regions.set(b.spanId, (regions.get(b.spanId) ?? 0) + 1);
   const rows = [...boxes].sort(byPosition);
 
   // 화면에서 박스를 고르면 목록이 그 줄로 스크롤된다
@@ -113,7 +113,7 @@ export default function BoxList(props: Props) {
         <ul>
           {rows.map((b) => {
             const info = typeInfo(b.type);
-            const n = lines.get(b.spanId) ?? 1;
+            const n = regions.get(b.spanId) ?? 1;
             const cls = [
               !labeling && !b.masked && "off",
               b.id === selected && "selected",
@@ -186,7 +186,7 @@ export default function BoxList(props: Props) {
                     확인 필요
                   </span>
                 )}
-                {n > 1 && <span className="badge">{n}줄</span>}
+                {n > 1 && <span className="badge">{n}개 영역</span>}
                 <button
                   className="icon-button remove"
                   aria-label="삭제"

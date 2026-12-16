@@ -1,32 +1,33 @@
 import {
-  type ReactNode,
   type CSSProperties,
   type PointerEvent,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import { type Box, clamp, fromCorners, moveBy, type Rect } from "./boxes.ts";
 import { drawMasks } from "./export.ts";
+import { needsReviewBox } from "./photos.ts";
 import { typeInfo } from "./taxonomy.ts";
 
 interface Props {
-  url: string;
+  file: File;
   size: [number, number] | null;
   boxes: Box[];
+  review: Rect[];
   selected: string | null;
   loading: boolean;
   labeling: boolean; // 라벨링 모드에서는 가림 여부를 보여 주지 않는다 (모든 박스가 정답 후보)
-  editor: ReactNode;
   editing: boolean;
   original: boolean;
   zoom: number | null;
+  onFitScale: (fit: number) => void;
   color: string;
   labels: boolean;
   onError: () => void;
   onGestureStart: () => void;
   onGestureEnd: () => void;
-  onLoad: (size: [number, number]) => void;
   onBoxClick: (id: string) => void;
   onSelect: (id: string | null) => void;
   onChange: (id: string, box: Rect) => void;
@@ -76,22 +77,22 @@ const place = ([x, y, w, h]: Rect, [W, H]: [number, number]) => ({
 });
 
 export default function Viewer({
-  url,
+  file,
   size,
   boxes,
+  review,
   selected,
   loading,
   labeling,
-  editor,
   editing,
   original,
   zoom,
+  onFitScale,
   color,
   labels,
   onError,
   onGestureStart,
   onGestureEnd,
-  onLoad,
   onBoxClick,
   onSelect,
   onChange,
@@ -99,72 +100,73 @@ export default function Viewer({
 }: Props) {
   const preview = useRef<HTMLCanvasElement>(null);
   const sourceImage = useRef<HTMLImageElement>(null);
-  const frame = useRef<HTMLDivElement>(null);
-  const [available, setAvailable] = useState<[number, number]>([800, 600]);
-  const [interacting, setInteracting] = useState(false);
+  // 검증된 활성 사진만 브라우저에 올린다. 사진을 바꾸거나 닫으면 URL도 해제한다.
+  const hasSize = size !== null;
+  const [source, setSource] = useState<{ file: File; url: string } | null>(
+    null,
+  );
   useEffect(() => {
+    if (!hasSize) {
+      setSource(null);
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    setSource({ file, url });
+    return () => URL.revokeObjectURL(url);
+  }, [file, hasSize]);
+  const url = source?.file === file ? source.url : null;
+  const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
+  const loaded = hasSize && !!url && loadedUrl === url && !loading;
+  const showPreview = loaded && !editing && !original;
+  const frame = useRef<HTMLDivElement>(null);
+  const [available, setAvailable] = useState<[number, number] | null>(null);
+  const [interacting, setInteracting] = useState(false);
+  useLayoutEffect(() => {
     const el = frame.current;
     if (!el) return;
-    const observer = new ResizeObserver(() =>
-      setAvailable([
-        Math.max(1, el.clientWidth - 64),
-        Math.max(1, el.clientHeight - 120),
-      ]),
+    const measure = (width: number, height: number) => {
+      if (width > 0 && height > 0) setAvailable([width, height]);
+    };
+    // 첫 프레임부터 ResizeObserver의 contentRect처럼 여백을 제외한다.
+    const style = getComputedStyle(el);
+    measure(
+      el.clientWidth -
+        parseFloat(style.paddingLeft) -
+        parseFloat(style.paddingRight),
+      el.clientHeight -
+        parseFloat(style.paddingTop) -
+        parseFloat(style.paddingBottom),
+    );
+    const observer = new ResizeObserver(([{ contentRect }]) =>
+      measure(contentRect.width, contentRect.height),
     );
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
-  useEffect(() => {
-    if (!size || !preview.current || !sourceImage.current?.complete) return;
+  const fit =
+    size && available
+      ? Math.min(1, available[0] / size[0], available[1] / size[1])
+      : null;
+  const scale = zoom ?? fit ?? 1;
+  useLayoutEffect(() => {
+    if (fit !== null) onFitScale(fit);
+  }, [fit, onFitScale]);
+  // 사진을 전환할 때 현재 사진의 로드와 검사 결과를 모두 기다린 뒤 화면에 그린다.
+  // JPEG의 DPI에 따라 달라지는 naturalWidth 대신 내보내기에 쓰는 비트맵 크기로 그린다.
+  useLayoutEffect(() => {
+    if (!showPreview || !size || !preview.current || !sourceImage.current)
+      return;
     const ctx = preview.current.getContext("2d")!;
     ctx.clearRect(0, 0, size[0], size[1]);
-    ctx.drawImage(sourceImage.current, 0, 0);
+    ctx.drawImage(sourceImage.current, 0, 0, size[0], size[1]);
     drawMasks(ctx, boxes, color, labels);
-  }, [size, boxes, color, labels]);
+  }, [showPreview, size, boxes, color, labels]);
   useEffect(() => {
-    if (selected && editing)
+    if (loaded && selected && editing)
       document
         .getElementById(`canvas-${selected}`)
         ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [selected, editing]);
-  const [popup, setPopup] = useState({ left: 16, top: 64 });
-  useEffect(() => {
-    if (!selected || !editing || !frame.current) return;
-    const position = () => {
-      const box = document
-        .getElementById(`canvas-${selected}`)
-        ?.getBoundingClientRect();
-      const host = frame.current?.parentElement?.getBoundingClientRect();
-      if (!box || !host) return;
-      const left = box.left - host.left - 272;
-      const right = box.right - host.left + 12;
-      setPopup({
-        left: Math.max(
-          12,
-          Math.min(
-            host.width - 272,
-            left >= 12
-              ? left
-              : right + 260 < host.width
-                ? right
-                : box.left - host.left,
-          ),
-        ),
-        top: Math.max(64, Math.min(host.height - 390, box.top - host.top - 12)),
-      });
-    };
-    position();
-    frame.current.addEventListener("scroll", position);
-    window.addEventListener("resize", position);
-    const el = frame.current;
-    return () => {
-      el.removeEventListener("scroll", position);
-      window.removeEventListener("resize", position);
-    };
-  }, [selected, editing, boxes, zoom, available]);
-  const scale = size
-    ? (zoom ?? Math.min(1, available[0] / size[0], available[1] / size[1]))
-    : 1;
+  }, [loaded, selected, editing]);
   const stage = useRef<HTMLDivElement>(null);
   const gesture = useRef<Gesture | null>(null);
   const [draft, setDraft] = useState<Rect | null>(null);
@@ -182,7 +184,7 @@ export default function Viewer({
   }
 
   function onPointerDown(e: PointerEvent<HTMLDivElement>) {
-    if (e.button !== 0 || !size || loading || !editing || original) return;
+    if (e.button !== 0 || !size || !loaded || !editing || original) return;
     const el = e.target as HTMLElement;
     const hit = boxes.find(
       (b) => b.id === el.closest<HTMLElement>("[data-id]")?.dataset.id,
@@ -268,121 +270,127 @@ export default function Viewer({
       if (g.rect && usable(g.rect)) onAdd(g.rect);
       else onSelect(null); // 빈 곳 클릭 = 선택 해제
     } else if (g.kind === "move" && !g.moved) {
-      onBoxClick(g.id); // 움직이지 않았으면 클릭 = 켜고 끄기
+      onBoxClick(g.id); // 움직이지 않았으면 박스 선택
     } else {
       onSelect(g.id); // 옮기거나 크기를 바꾼 박스는 선택만 (가림 상태는 그대로)
     }
     onGestureEnd();
   }
 
+  const selectedSpan = boxes.find((b) => b.id === selected)?.spanId;
+  const firstBySpan = new Map<string, string>();
+  const reviewSpans = new Set<string>();
+  for (const box of boxes) {
+    if (!firstBySpan.has(box.spanId)) firstBySpan.set(box.spanId, box.id);
+    if (needsReviewBox(box)) reviewSpans.add(box.spanId);
+  }
+
   return (
-    <>
-      <div className="viewer" ref={frame}>
-        <div
-          ref={stage}
-          className={`stage ${editing ? "editing" : "preview"}${interacting ? " interacting" : ""}`}
-          style={
-            size
-              ? { width: size[0] * scale, height: size[1] * scale }
-              : undefined
-          }
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={onPointerUp}
-          onPointerCancel={() => {
-            gesture.current = null;
-            setDraft(null);
-            setInteracting(false);
-            onGestureEnd();
-          }}
-        >
+    <div className="viewer" ref={frame}>
+      <div
+        ref={stage}
+        className={`stage ${editing ? "editing" : "preview"}${interacting ? " interacting" : ""}`}
+        style={
+          size
+            ? { width: size[0] * scale, height: size[1] * scale }
+            : { width: "100%", height: "100%" }
+        }
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={() => {
+          gesture.current = null;
+          setDraft(null);
+          setInteracting(false);
+          onGestureEnd();
+        }}
+      >
+        {size && url && (
           <img
+            key={url}
             ref={sourceImage}
             src={url}
             onError={onError}
             alt="검사할 스크린샷"
             draggable={false}
-            onLoad={(e) =>
-              onLoad([
-                e.currentTarget.naturalWidth,
-                e.currentTarget.naturalHeight,
-              ])
-            }
+            onLoad={() => setLoadedUrl(url)}
+            style={{
+              visibility:
+                loaded && (editing || original) ? "visible" : "hidden",
+            }}
           />
-          {size && (
-            <canvas
-              ref={preview}
-              width={size[0]}
-              height={size[1]}
-              className="masked-preview"
-              style={{
-                visibility:
-                  !editing && !original && !loading ? "visible" : "hidden",
-              }}
-              role="img"
-              aria-label={`가린 이미지 미리보기, 가린 항목 ${new Set(boxes.filter((b) => b.masked).map((b) => b.spanId)).size}개`}
+        )}
+        {size && (
+          <canvas
+            ref={preview}
+            width={size[0]}
+            height={size[1]}
+            className="masked-preview"
+            style={{ visibility: showPreview ? "visible" : "hidden" }}
+            role="img"
+            aria-label={`가린 이미지 미리보기, 가린 항목 ${new Set(boxes.filter((b) => b.masked).map((b) => b.spanId)).size}개`}
+          />
+        )}
+        {size &&
+          loaded &&
+          editing &&
+          !labeling &&
+          !original &&
+          review.map((rect, i) => (
+            <div
+              key={i}
+              className="ocr-review"
+              aria-hidden="true"
+              style={place(rect, size)}
             />
-          )}
-          {size &&
-            editing &&
-            !original &&
-            [...boxes]
-              .sort((a, b) => b.box[2] * b.box[3] - a.box[2] * a.box[3])
-              .map((b) => {
-                const info = typeInfo(b.type);
-                return (
-                  <div
-                    key={b.id}
-                    id={`canvas-${b.id}`}
-                    data-id={b.id}
-                    className={`box${b.masked || labeling ? "" : " off"}${boxes.find((x) => x.id === selected)?.spanId === b.spanId ? " selected" : ""}${b.source === "manual" ? " manual" : ""}`}
-                    style={
-                      {
-                        ...place(b.box, size),
-                        "--color": `var(--cat-${b.source === "manual" ? "manual" : info.group === "secret" ? "secret" : info.group === "pii" ? "pii" : "manual"})`,
-                      } as CSSProperties
-                    }
-                    title={`${info.label} · 클릭: 선택 · 드래그: 이동`}
-                  >
-                    {boxes.find((x) => x.spanId === b.spanId)?.id === b.id && (
-                      <span className="tag">
-                        {info.label}
-                        {b.confidence !== null &&
-                          ` ${Math.round(b.confidence * 100)}%`}
-                      </span>
-                    )}
-                    {CORNERS.map((c) => (
-                      <span key={c} className={`handle ${c}`} data-corner={c} />
-                    ))}
-                  </div>
-                );
-              })}
-          {size && draft && (
-            <div className="box draft" style={place(draft, size)} />
-          )}
-          {loading && (
-            <div className="busy">
-              <span className="spinner" />
-              탐지 중…
-            </div>
-          )}
-        </div>
-      </div>
-      {editing &&
-        selected &&
-        !original &&
-        !interacting &&
-        !loading &&
-        editor && (
-          <div
-            className="box-popover"
-            role="dialog"
-            aria-label="박스 편집"
-            style={popup}
-          >
-            {editor}
+          ))}
+        {size &&
+          loaded &&
+          editing &&
+          !original &&
+          [...boxes]
+            .sort((a, b) => b.box[2] * b.box[3] - a.box[2] * a.box[3])
+            .map((b) => {
+              const info = typeInfo(b.type);
+              return (
+                <div
+                  key={b.id}
+                  id={`canvas-${b.id}`}
+                  data-id={b.id}
+                  className={`box${b.masked || labeling ? "" : " off"}${selectedSpan === b.spanId ? " selected" : ""}${b.source === "manual" ? " manual" : ""}`}
+                  style={
+                    {
+                      ...place(b.box, size),
+                      borderStyle: needsReviewBox(b) ? "dashed" : undefined,
+                      "--color": `var(--cat-${b.source === "manual" ? "manual" : info.group === "secret" ? "secret" : info.group === "pii" ? "pii" : "manual"})`,
+                    } as CSSProperties
+                  }
+                  title={`${info.label} · 클릭: 선택 · 드래그: 이동`}
+                >
+                  {firstBySpan.get(b.spanId) === b.id && (
+                    <span className="tag">
+                      {info.label}
+                      {b.confidence !== null &&
+                        ` ${Math.round(b.confidence * 100)}%`}
+                      {reviewSpans.has(b.spanId) && " · 확인 필요"}
+                    </span>
+                  )}
+                  {CORNERS.map((c) => (
+                    <span key={c} className={`handle ${c}`} data-corner={c} />
+                  ))}
+                </div>
+              );
+            })}
+        {size && draft && (
+          <div className="box draft" style={place(draft, size)} />
+        )}
+        {loading && (
+          <div className="busy">
+            <span className="spinner" />
+            탐지 중…
           </div>
         )}
-    </>
+      </div>
+    </div>
   );
 }

@@ -1,4 +1,6 @@
-// pixelclean/taxonomy.yaml의 사본. 백엔드에 GET /meta가 생기면 거기서 받는다(FRONTEND_REQUEST 2절).
+import type { ServerMeta } from './api.ts'
+
+// 서버가 없거나 라벨링 전용으로 실행할 때 사용할 기본값.
 export type Group = 'secret' | 'pii' | 'aux' | 'manual'
 
 export interface TypeInfo {
@@ -27,8 +29,20 @@ const TYPES: Record<string, TypeInfo> = {
   manual: { label: '수동 추가', group: 'manual', color: '#16a34a' }, // 프론트 전용 — 사용자가 드래그로 추가한 박스
 }
 
+export const knownType = (type: string) => Object.hasOwn(TYPES, type)
+
+// 시작할 때 한 번 받아 검수 목록, 라벨 선택과 내보내기에 같은 이름을 쓴다.
+export function loadTaxonomy(taxonomy: ServerMeta['taxonomy']) {
+  for (const { id, label_ko, group, color } of taxonomy) {
+    if (!knownType(id)) continue
+    TYPES[id] = { label: label_ko, group, color }
+  }
+  for (const { types } of LABEL_GROUPS)
+    for (const item of types) item.label = TYPES[item.id].label
+}
+
 // 백엔드가 새 타입을 먼저 추가해도 화면이 깨지지 않게 영문 id 그대로 보여 준다
-export const typeInfo = (type: string): TypeInfo => TYPES[type] ?? { label: type, group: 'aux', color: '#9ca3af' }
+export const typeInfo = (type: string): TypeInfo => knownType(type) ? TYPES[type] : { label: type, group: 'aux', color: '#9ca3af' }
 
 // 라벨링 모드의 타입 드롭다운: 그룹별 택소노미 타입 ('manual'은 정답 타입이 아니라서 뺀다)
 export const LABEL_GROUPS: { label: string; types: { id: string; label: string }[] }[] = (
