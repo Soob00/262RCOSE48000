@@ -18,7 +18,7 @@
 
 | 필드 | 값 |
 | --- | --- |
-| `image` | PNG/JPEG/WebP 파일. 15MB·40M 픽셀 초과면 413 |
+| `image` | PNG/JPEG/WebP 파일. 15MB·40M 픽셀 초과면 413, 다른 형식·깨진 파일은 400 |
 | `preset` | `strict` / `balanced`(기본) / `relaxed` |
 | `mode` | `full`(기본). 나머지는 실험용 |
 
@@ -26,30 +26,46 @@
 
 ```json
 {
-  "model_version": "rules-only",
+  "schema_version": "1.4",
+  "model_version": "rules-v3.13.1+stage2-…",
   "boxes": [
-    {"id": "", "span_id": "", "type": "token", "confidence": 0.95,
-     "box": [x, y, w, h], "source": "rule", "masked_by_default": true}
+    {"id": "b0", "span_id": "s0", "type": "token", "confidence": 0.95,
+     "box": [x, y, w, h], "source": "rule", "masked_by_default": true, "reason": null}
   ],
   "latency_ms": {"ocr": 1800.0, "detect": 9.0, "total": 1810.0},
-  "image_size": [w, h]
+  "image_size": [w, h],
+  "review": []
 }
 ```
 
-- `box`는 **원본 이미지 픽셀** 좌표. 화면에 축소해 보여 주면 비율을 곱해 그린다.
+- `box`는 **브라우저가 디코드한 그림**(`createImageBitmap(파일)`, EXIF 방향 적용)의 픽셀 좌표. 화면에 축소해 보여 주면 비율을 곱해 그린다.
 - `type` 15개. 그룹으로 묶어 색을 달리 한다:
   - 시크릿(이번 학기 범위, 빨강 계열): `api_key`, `token`, `password`, `connection_string`, `private_key`
   - 개인정보(확장, 파랑 계열): `phone`, `email`, `name`, `address`, `rrn`, `account`, `card`, `employee_id`
   - 보조(회색 점선, 기본 안 가림): `placeholder`, `hash_or_id`
-- `masked_by_default`가 초기 체크 상태. 사용자는 바꿀 수 있다.
-- `id`·`span_id`는 지금 빈 문자열. 백엔드가 채우면: **같은 `span_id` = 한 시크릿이 여러 줄로 쪼개진 것** → 하나처럼 켜고 끈다. 그 전까지는 박스마다 프론트가 id를 붙인다.
-- 한글 라벨·색은 일단 프론트에 하드코딩. 백엔드가 `GET /meta`를 만들면 거기서 받도록 바꾼다(타입 목록·라벨·색·프리셋·상한).
+- `masked_by_default`가 초기 체크 상태. 사용자는 바꿀 수 있다. **화면의 타입 표에 없는 타입이 오면 가린 상태로 둔다**(계약 1.4 — 나중에
+  `taxonomy.yaml`에 클래스가 붙어도 새는 쪽으로 열리지 않게). 지금 화면은 자기 표로 정하고 모르는 타입을 보조(안 가림)로 둔다 — 바꿔 주세요.
+- `id`·`span_id`는 서버가 채운다(계약 1.4, 2026-12-03): **같은 `span_id` = 한 값**(여러 줄로 쪼개진 시크릿, 개인 키의 줄 박스와 영역 박스) → 하나처럼 켜고 끈다.
+  - 개인 키는 한 `span_id` 안에서 영역 박스(응답 끝쪽)가 줄 박스를 덮는다. 박스 수 ≠ 줄 수이고, 박스마다 라벨을 그리면 뒤 박스의 칠이 앞 라벨을
+    덮는다(지금 `drawMasks`는 개인 키 라벨이 지워진다) — 칠을 다 한 뒤 `span_id`마다 라벨 하나.
+- **`image_size`가 디코드한 그림 크기(`createImageBitmap(파일)`의 `width`·`height` — `export.ts`가 칠하는 그림)와 다르면 박스를 그리지
+  말고 알린다**(계약 1.4) — 회전·배율이 어긋난 채 칠하면 엉뚱한 곳을 가린다. `<img>`의 `naturalWidth`·`naturalHeight`와 비교하지 않는다:
+  Chrome은 해상도 정보(EXIF 144dpi 등)가 있는 JPEG의 natural 크기를 줄여 보고해서, 맞는 박스를 거절하고 natural 크기로 그린 미리보기
+  (`Viewer.tsx`)에는 박스가 2배로 그려진다. 지금은 `image_size`를 읽지 않는다.
+- `GET /meta`가 생겼다(계약 1.4): 타입 목록·한글 라벨·색·프리셋·상한·범위(`scope`, 지금 낼 수 있는 타입 `types`)를 여기서 받는다. 받지 못하면 내장 기본값.
+- 박스 좌표는 브라우저가 디코드한 그림(`createImageBitmap`) 기준이다 — JPEG·PNG의 EXIF 방향을 서버도 Chrome처럼(어느 EXIF를 보는지까지)
+  적용한다(계약 2절). 그래서 `export.ts`의
+  "백엔드 박스는 회전 전 좌표" 주석은 1.4부터 맞지 않는다.
+- 에러는 `{"detail": "한글 문장"}`이라 그대로 보여 주면 된다: 400(형식 — 16비트 색 + 투명색(tRNS) PNG·일부 APNG도), 403(이 컴퓨터 밖 요청 — 다른 기기·다른 사이트), 408(업로드가 120초 안에 끝나지 않았다 — 다시 보내면 된다), 413(용량·해상도), 504(시간 초과 — 잘라서 다시 시도하라는 안내가 들어 있다), 500.
+- 개발 프록시(`vite.config.ts`)에 `xfwd: true`를 켜지 말 것 — 서버가 프록시 머리말(`X-Forwarded-For`)이 붙은 요청을 이 컴퓨터 밖 요청으로 보고 403을 낸다(계약 2절).
 - **`reason` (2026-11-06 추가, 룰북 v3.8.1)** — 박스마다 선택 필드. 없거나 `null`이면 지금과 같다.
   - `"needs_review"`: 가린 상태로 온다. 다만 확실한 박스와 구분되게 **점선 테두리 + "확인 필요" 배지**로 보여 주세요(경고 피로 방지 — 룰북 D3).
   - `"share_link"`: 타입은 `hash_or_id`(회색, 안 가림)지만 표시명을 **"공유 링크"**로 바꿔 주세요(룰북 D4). `taxonomy.ts`의 `share_link` 라벨을 재사용하면 된다.
-- 서버 기본 범위는 개발 시크릿만(`PIXELCLEAN_SCOPE=mvp`)이라 개인정보 박스는 오지 않는다. 개인정보를 보려면 서버를 `PIXELCLEAN_SCOPE=all`로 띄운다.
+- 서버 기본 범위는 개발 시크릿만(`PIXELCLEAN_SCOPE=mvp`)이라 개인정보 박스는 오지 않는다(`/meta`의 `types`에 없다). 개인정보를 보려면 서버를 `PIXELCLEAN_SCOPE=all`로 띄운다.
 
-### `GET /health` → `{"ok": true, "ocr": "...", "stage1": false, "model_version": "...", "scope": "mvp"}`
+### `GET /meta` — 형식은 [contracts.md](contracts.md) 2절
+
+### `GET /health` → `{"ok": true, "ocr": "rapidocr[korean-PP-OCRv5-mobile]", "stage1": false, "model_version": "...", "scope": "mvp", "timeout_s": 30.0, "restarts": 0}`
 
 ## 3. 화면 기능 — 이 순서대로
 
