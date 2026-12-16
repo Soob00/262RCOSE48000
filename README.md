@@ -1,6 +1,8 @@
 # 픽셀클린 (PixelClean)
 
-스크린샷을 붙여넣으면 API 키·비밀번호를 찾아 복원 불가능한 단색 박스로 가려 주는 로컬 도구.
+스크린샷에서 API 키·비밀번호를 찾아 단색 박스로 가리는 로컬 도구입니다. 여러 장을 선택하면 순서대로 검사합니다. 사진별로 가릴 영역을 확인한 뒤 PNG로 저장하거나 복사할 수 있습니다.
+
+기본 설정(`PIXELCLEAN_SCOPE=mvp`)에서는 개발 시크릿만 탐지합니다. 이메일·전화번호 등 개인정보도 검사하려면 `PIXELCLEAN_SCOPE=all`로 서버를 시작하세요. 작거나 흐린 글씨는 편집 화면의 점선 영역을 직접 확인하세요.
 
 ```
 스크린샷 → OCR → 후보 찾기(룰 · 구조 후보 · AI) → 판별(진짜만) → 박스 → 검수 화면 → 단색 PNG
@@ -10,7 +12,7 @@
 
 | 담당 | 읽을 것 | 작업 폴더 |
 | --- | --- | --- |
-| **프론트** | [docs/FRONTEND_REQUEST.md](docs/FRONTEND_REQUEST.md) — 뭘 만들지, API 응답, 화면 기능 순서 | `frontend/` (비어 있음, 새로 만든다) |
+| **프론트** | [frontend/README.md](frontend/README.md) — 실행, 여러 사진 검수, 내보내기 | `frontend/` (React + TypeScript + Vite) |
 | **백엔드** | [docs/contracts.md](docs/contracts.md) — API 계약(1.4: `span_id`·`/meta`·로컬 전용 반영). 남은 일은 `rule_id`·`/feedback`(팀 결정 대기) | `pixelclean/server/`, `pixelclean/blocks/`, `pixelclean/schema.py` |
 | **데이터** | [evalset/README.md](evalset/README.md) — 실제 화면 평가셋 만드는 법 · 템플릿은 `pixelclean/data/synth/templates.py` 끝에만 추가 | `evalset/`, `pixelclean/data/synth/` |
 | **AI** | [docs/HANDOFF.md](docs/HANDOFF.md) — 수치·실험 기록·지뢰 (길다. AI 담당만) | `pixelclean/detect/`, `pixelclean/eval/`, `scripts/gpu_run.sh` |
@@ -55,7 +57,7 @@ python3 -m venv .venv                               # macOS 기본 python3는 3.
   `-U`는 붙이지 않는다(OCR 패키지까지 올라가 결과가 바뀔 수 있다).
 - 터미널 시연: `.venv\Scripts\python scripts\demo.py --noise` — 룰 / 룰+구조 후보 / 전체가 같은 텍스트에서 뭘 잡는지.
 - 서버 없이 이미지 하나 가리기: `.venv\Scripts\python -m pixelclean.cli mask shot.png` → `shot.masked.png` (단색 박스, 새 캔버스. `scan`은 박스 목록 JSON).
-- 탐지기 성능·정책·한계: [docs/MODEL_CARD.md](docs/MODEL_CARD.md) (2026-10-28, v3.7). 10-22 이후 바뀐 것과 수치 요약: [docs/REPORT_2026-10-28.md](docs/REPORT_2026-10-28.md).
+- 탐지기 동결판은 `rules-v3.13.1`입니다. [v3.13 병합 결과](docs/MERGE_v3.13.md)와 [v3.13.1의 모델 로딩·검수 알림 변경점](docs/STATUS_2026-12-01_v3.13.1.html)을 참고하세요.
 - 시연 이미지: `demo/*.png` (전부 가짜 값).
 
 ## 모두가 지킬 것
@@ -69,7 +71,7 @@ python3 -m venv .venv                               # macOS 기본 python3는 3.
 
 ```
 pixelclean/          파이썬 패키지 — ocr/ blocks/ server/(백엔드) · detect/ data/ eval/(AI) · schema.py taxonomy.yaml config/
-frontend/            프론트 (담당자 신규 작성)
+frontend/            여러 사진 검수·편집·내보내기 화면
 evalset/             실제 화면 평가셋 (내용은 git 제외)
 docs/                FRONTEND_REQUEST · contracts · HANDOFF · MODEL_CARD · REPORT · RELATED_WORK
 models/              기본 판별기 stage2_lgbm.txt (다른 모델 파일은 git 제외)
