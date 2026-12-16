@@ -22,6 +22,7 @@ export interface Photo {
   labelsDirty: boolean;
   color: string;
   labels: boolean;
+  saved: Pick<Photo, "boxes" | "color" | "labels"> | null;
 }
 
 export function newPhoto(
@@ -45,8 +46,37 @@ export function newPhoto(
     labelsDirty: false,
     color,
     labels,
+    saved: null,
     meta: { file: file.name, screenKind: "", conditions: [], annotator },
   };
+}
+
+export function needsReviewBox(box: Box) {
+  return (
+    box.reason === "needs_review" ||
+    (box.confidence !== null && box.confidence < 0.7)
+  );
+}
+
+// 편집과 실행 취소는 기존 배열을 바꾸지 않는다. 내보내기를 시작한 시점의
+// 배열과 설정을 기억해 저장 도중 편집한 사진이나 새로 추가한 사진을 구분한다.
+export function markSaved(current: Photo[], exported: Photo[]) {
+  const snapshots = new Map(exported.map((p) => [p.id, p]));
+  return current.map((photo) => {
+    const snapshot = snapshots.get(photo.id);
+    if (!snapshot) return photo;
+    const { boxes, color, labels } = snapshot;
+    return { ...photo, saved: { boxes, color, labels } };
+  });
+}
+
+export function saveLabel({ status, saved, boxes, color, labels }: Photo) {
+  if (status !== "ready" || !saved) return "";
+  return saved.boxes === boxes &&
+    saved.color === color &&
+    saved.labels === labels
+    ? "저장 완료"
+    : "저장 후 수정";
 }
 
 export function validateFiles(files: File[], config: ServerMeta) {

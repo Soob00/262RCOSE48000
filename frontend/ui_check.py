@@ -2,6 +2,7 @@
 import base64
 import io
 import json
+import zipfile
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -94,29 +95,30 @@ with sync_playwright() as p:
     assert exported.getpixel((98, 94)) == (0, 0, 0, 255)
     assert 'exif' not in exported.info
     page.get_by_role('button', name='클립보드 복사', exact=True).click()
-    expect(page.get_by_role('status')).to_contain_text('클립보드에 복사했습니다')
+    expect(page.locator('.toast')).to_contain_text('클립보드에 복사했습니다')
     page.keyboard.down('b')
     expect(page.locator('canvas')).to_have_css('visibility', 'hidden')
     page.keyboard.up('b')
     expect(page.locator('canvas')).to_have_css('visibility', 'visible')
     page.get_by_role('link', name='편집', exact=True).click()
     page.locator('.row-select').first.click()
-    expect(page.get_by_role('dialog', name='박스 편집')).to_be_visible()
+    editor = page.get_by_role('region', name='선택한 박스 편집')
+    expect(editor).to_be_visible()
+    expect(page.locator('.side-panel .selection-editor')).to_have_count(1)
     expect(page.locator('.box.selected')).to_have_count(2)
-    editor = page.get_by_role('dialog', name='박스 편집')
-    expect(editor.get_by_role('spinbutton')).to_have_count(2)
-    for name in ['너비', '높이']:
-        expect(editor.get_by_role('spinbutton', name=name, exact=True)).to_be_visible()
-    select = page.get_by_role('dialog', name='박스 편집').get_by_role('combobox', name='종류', exact=True)
+    expect(editor.get_by_role('spinbutton')).to_have_count(0)
+    select = editor.get_by_role('combobox', name='종류', exact=True)
     select.focus()
     page.keyboard.press('Alt+ArrowDown')
     page.keyboard.press('Escape')
     select.select_option('password')
     expect(select).to_have_value('password')
+    expect(page.locator('.file-info')).to_contain_text('저장 후 수정')
     page.get_by_role('button', name='실행 취소', exact=True).click()
     expect(select).to_have_value('api_key')
+    expect(page.locator('.file-info')).to_contain_text('저장 완료')
     page.screenshot(path=str(OUT / 'edit.png'), full_page=True)
-    page.get_by_role('dialog', name='박스 편집').get_by_role('switch').click()
+    editor.get_by_role('switch').click()
     expect(page.locator('.box.off')).to_have_count(3)
     page.get_by_role('button', name='실행 취소', exact=True).click()
     expect(page.locator('.box.off')).to_have_count(1)
@@ -139,6 +141,13 @@ with sync_playwright() as p:
     page.get_by_role('button', name='확대', exact=True).click()
     page.get_by_role('button', name='화면에 맞춤', exact=True).click()
     page.set_viewport_size({'width': 390, 'height': 844})
+    # The fitted width is well below 75% of 900px on mobile.
+    page.wait_for_function("document.querySelector('.stage').clientWidth < 400")
+    fitted = page.locator('.stage').bounding_box()['width']
+    page.get_by_role('button', name='축소', exact=True).click()
+    assert page.locator('.stage').bounding_box()['width'] < fitted
+    page.keyboard.press('0')
+    assert abs(page.locator('.stage').bounding_box()['width'] - fitted) < 1
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     page.screenshot(path=str(OUT / 'mobile-edit.png'), full_page=True)
     page.get_by_role('button', name='라이트 테마', exact=True).click()
@@ -189,15 +198,24 @@ with sync_playwright() as p:
     expect(save).to_be_enabled()
     # Adding another batch keeps the previous work. Duplicate names still have separate state.
     page.locator('input[type=file]').set_input_files([payload, payload])
-    photos = page.locator('.photo-list button')
+    photos = page.locator('.photo-list .photo-select')
     expect(photos).to_have_count(3)
-    expect(page.locator('.photo-list .ready')).to_have_count(3)
+    expect(page.locator('.photo-count')).to_contain_text('검사 완료 3/3')
+    expect(page.locator('.photo-list canvas.photo-thumb')).to_have_count(3)
+    expect(page.locator('.photo-list .review-needed')).to_have_count(3)
+    expect(page.locator('.photo-list .saved')).to_have_count(0)
+    with page.expect_download():
+        save.click()
+    expect(photos.nth(1)).to_contain_text('저장 완료')
+    expect(page.locator('.photo-list .saved')).to_have_count(1)
     expect(photos.nth(1)).to_have_attribute('aria-current', 'true')
     page.get_by_role('link', name='편집', exact=True).click()
     expect(page.locator('.box')).to_have_count(3)
     page.get_by_role('button', name='박스 추가').click()
     expect(page.locator('.box')).to_have_count(4)
-    expect(page.locator('.mobile-editor .rect-fields input')).to_have_count(2)
+    expect(editor).to_be_visible()
+    expect(editor.get_by_role('spinbutton')).to_have_count(0)
+    expect(photos.nth(1)).to_contain_text('저장 후 수정')
     photos.nth(2).click()
     expect(page.locator('.box')).to_have_count(3)
     expect(page.get_by_role('button', name='실행 취소')).to_be_disabled()
@@ -206,17 +224,29 @@ with sync_playwright() as p:
     page.get_by_role('button', name='실행 취소').click()
     expect(page.locator('.box')).to_have_count(3)
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-    page.get_by_role('button', name='현재 사진 닫기').click()
-    page.get_by_role('dialog').get_by_role('button', name='현재 사진 닫기').click()
+    expect(photos.nth(1)).to_contain_text('저장 완료')
+    archive = page.get_by_role('button', name='전체 저장 (ZIP)', exact=True)
+    with page.expect_download() as downloaded:
+        archive.click()
+    with zipfile.ZipFile(downloaded.value.path()) as zipped:
+        assert zipped.namelist() == [f'pixelclean-{n:03}.png' for n in range(1, 4)]
+        for name in zipped.namelist():
+            with Image.open(io.BytesIO(zipped.read(name))) as masked:
+                assert masked.size == (900, 520)
+                assert masked.getpixel((98, 94))[:3] == (0, 0, 0)
+    expect(page.locator('.photo-list .saved')).to_have_count(3)
+    page.get_by_role('button', name='1번 사진 닫기', exact=True).click()
+    page.get_by_role('dialog').get_by_role('button', name='이 사진 닫기').click()
     expect(photos).to_have_count(2)
-    expect(photos.nth(1)).to_have_attribute('aria-current', 'true')
+    expect(photos.first).to_have_attribute('aria-current', 'true')
     page.route('**/api/detect', lambda route: route.fulfill(json={**response, 'image_size': [520, 900]}))
     page.locator('input[type=file]').set_input_files(payload)
     expect(page.get_by_role('alert')).to_contain_text('이미지 크기가 다릅니다')
     expect(save).to_be_disabled()
+    expect(archive).to_be_disabled()
     photos.first.click()
     expect(save).to_be_enabled()
     assert not errors, errors
     browser.close()
-    (OUT / 'checks.json').write_text(json.dumps({'passed': ['idle', 'grouped spans', 'preview/export pixel equality', 'padding', 'PNG metadata', 'hold original', 'edit selection', 'toggle and undo', 'add undo redo', 'zoom', 'mobile overflow', 'light theme', 'failure blocks export', 'retry empty result', 'file validation', 'clipboard PNG', 'draw undo', 'paste', 'drop', 'loading cancellation ignores late response', 'independent image edits', 'no X/Y inputs', 'image size mismatch blocks export'], 'browser_errors': errors}, ensure_ascii=False, indent=2), encoding='utf-8')
+    (OUT / 'checks.json').write_text(json.dumps({'passed': ['idle', 'grouped spans', 'preview/export pixel equality', 'padding', 'PNG metadata', 'hold original', 'edit selection', 'toggle and undo', 'add undo redo', 'zoom', 'mobile overflow', 'light theme', 'failure blocks export', 'retry empty result', 'file validation', 'clipboard PNG', 'draw undo', 'paste', 'drop', 'loading cancellation ignores late response', 'independent image edits', 'side editor without coordinate inputs', 'fit zoom out', 'saved state and undo', 'individual close', 'masked ZIP', 'image size mismatch blocks export'], 'browser_errors': errors}, ensure_ascii=False, indent=2), encoding='utf-8')
     print('Browser checks passed; evidence: artifacts/ui/checks.json')

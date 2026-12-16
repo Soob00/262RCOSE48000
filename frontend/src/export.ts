@@ -68,21 +68,30 @@ export async function renderMasked(
   color: string,
   labels = false,
 ): Promise<Blob> {
-  const bitmap = await createImageBitmap(file);
   const canvas = document.createElement("canvas");
-  canvas.width = bitmap.width;
-  canvas.height = bitmap.height;
-  const ctx = canvas.getContext("2d")!;
-  ctx.drawImage(bitmap, 0, 0);
-  bitmap.close();
-  drawMasks(ctx, boxes, color, labels);
-  return new Promise((resolve, reject) =>
-    canvas.toBlob(
-      (blob) =>
-        blob ? resolve(blob) : reject(new Error("PNG를 만들지 못했습니다.")),
-      "image/png",
-    ),
-  );
+  try {
+    const bitmap = await createImageBitmap(file);
+    try {
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("가린 이미지를 그릴 수 없습니다.");
+      ctx.drawImage(bitmap, 0, 0);
+      drawMasks(ctx, boxes, color, labels);
+    } finally {
+      bitmap.close();
+    }
+    return await new Promise<Blob>((resolve, reject) =>
+      canvas.toBlob(
+        (blob) =>
+          blob ? resolve(blob) : reject(new Error("PNG를 만들지 못했습니다.")),
+        "image/png",
+      ),
+    );
+  } finally {
+    // ZIP에 여러 장을 담을 때 다음 사진을 열기 전에 캔버스 메모리를 반납한다.
+    canvas.width = 0;
+  }
 }
 
 export function download(blob: Blob, name: string) {

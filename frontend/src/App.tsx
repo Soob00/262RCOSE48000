@@ -3,12 +3,16 @@ import { buildAnnotation, problems } from "./annotation.ts";
 import type { ServerMeta, Preset } from "./api.ts";
 import {
   editBoxes,
+  markSaved,
   newPhoto,
+  saveLabel,
   undoEdit,
   validateFiles,
   type Photo,
 } from "./photos.ts";
 import { usePhotos } from "./usePhotos.ts";
+import { renderArchive } from "./archive.ts";
+import { nextZoom, zoomLabel } from "./zoom.ts";
 import PhotoBar from "./PhotoBar.tsx";
 import BoxList from "./BoxList.tsx";
 import {
@@ -25,7 +29,7 @@ import { download, MASK_COLORS, renderMasked } from "./export.ts";
 import LabelPanel from "./LabelPanel.tsx";
 import Viewer from "./Viewer.tsx";
 import { KeysHelp, MaskSettings, Segmented, TARGETS } from "./Controls.tsx";
-import ResultPanel, { BoxEditor } from "./ResultPanel.tsx";
+import ResultPanel from "./ResultPanel.tsx";
 import { CategoryIcon } from "./CategoryIcon.tsx";
 
 function stored(key: string, fallback: string) {
@@ -94,9 +98,12 @@ export default function App({
     }
   });
   const [original, setOriginal] = useState(false);
+  const [fitScale, setFitScale] = useState<number | null>(null);
   const [zoom, setZoom] = useState<number | null>(null);
+  const scale = zoom ?? fitScale;
   const [elapsed, setElapsed] = useState(0);
   const [exporting, setExporting] = useState(false);
+  const [zipProgress, setZipProgress] = useState<number | null>(null);
   const { photos, setPhotos, updatePhoto } = usePhotos(
     config.limits.max_pixels,
     preset,
@@ -104,6 +111,7 @@ export default function App({
     blind,
   );
   const image = photos.find((p) => p.id === activeId);
+  const saved = image && saveLabel(image);
   const size = image?.size ?? null;
   const boxes = image?.boxes ?? [];
   const ready = image?.status === "ready";
@@ -118,7 +126,8 @@ export default function App({
   const gestureActive = useRef(false);
   const gestureRecorded = useRef(false);
   const discardDialog = useRef<HTMLDialogElement>(null);
-  const [closeOne, setCloseOne] = useState(false);
+  const [closingId, setClosingId] = useState<number | null>(null);
+  const closingPhoto = photos.find((p) => p.id === closingId);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     try {
@@ -151,22 +160,25 @@ export default function App({
     setSelected(null);
     setPicked([]);
     setZoom(null);
+    setFitScale(null);
     setError(null);
     setNotice(null);
     gestureActive.current = false;
   }
 
-  function requestClose(one = false) {
-    setCloseOne(one);
+  function requestClose(id: number | null = null) {
+    setClosingId(id);
     discardDialog.current?.showModal();
   }
 
   function closePhotos() {
     discardDialog.current?.close();
-    if (closeOne && image && photos.length > 1) {
-      const index = photos.indexOf(image);
-      switchPhoto((photos[index + 1] ?? photos[index - 1]).id);
-      setPhotos((list) => list.filter((p) => p.id !== image.id));
+    if (closingPhoto && photos.length > 1) {
+      if (closingPhoto === image) {
+        const index = photos.indexOf(closingPhoto);
+        switchPhoto((photos[index + 1] ?? photos[index - 1]).id);
+      }
+      setPhotos((list) => list.filter((p) => p.id !== closingPhoto.id));
     } else {
       setPhotos([]);
       switchPhoto(null);
@@ -196,18 +208,17 @@ export default function App({
   function undo(redo = false) {
     changePhoto((p) => undoEdit(p, redo, labeling));
   }
-  function changeZoom(delta: number) {
-    const steps = [0.25, 0.5, 0.75, 1, 1.5, 2, 3];
-    const current = zoom ?? 1;
-    setZoom(
-      delta > 0
-        ? (steps.find((v) => v > current) ?? 3)
-        : ([...steps].reverse().find((v) => v < current) ?? 0.25),
-    );
+  function changeZoom(direction: 1 | -1) {
+    if (!ready || fitScale === null) return;
+    setZoom((prev) => {
+      const current = prev ?? fitScale;
+      const next = nextZoom(current, direction);
+      return next === current ? prev : next;
+    });
   }
 
   function openFiles(files: FileList) {
-    if (discardDialog.current?.open) return;
+    if (discardDialog.current?.open || zipProgress !== null) return;
     const { valid, warning } = validateFiles(Array.from(files), config);
     if (valid.length) {
       const batch = valid.map((file) =>
@@ -244,7 +255,8 @@ export default function App({
     };
     const onDragOver = (e: DragEvent) => {
       e.preventDefault();
-      if (e.dataTransfer?.types.includes("Files")) setDragging(true);
+      if (zipProgress === null && e.dataTransfer?.types.includes("Files"))
+        setDragging(true);
     };
     const onDragLeave = (e: DragEvent) => {
       if (!e.relatedTarget) setDragging(false); // 창 밖으로 나갔을 때만 (안쪽 요소 사이 이동은 무시)
@@ -300,23 +312,53 @@ export default function App({
   // 내보내기: 켜진 박스만 단색으로 칠한 새 PNG. 탐지 중에는 막는다 — 박스가 오기 전에 저장하면 그대로 새어 나간다
   const masked = boxes.filter((b) => b.masked).length;
   const canExport = ready && size !== null && !exporting;
+  const canArchive =
+    !blind &&
+    photos.length > 1 &&
+    !exporting &&
+    photos.every((p) => p.status === "ready" && p.size !== null);
+  const notify = (message: string) => {
+    setNotice(message);
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setNotice(null), 3000);
+  };
   const done = (what: string) => {
     const which =
       photos.length > 1 && image
         ? `${photos.indexOf(image) + 1}번 사진 · `
         : "";
-    setNotice(`${which}${what} (박스 ${masked}개 가림)`);
-    if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setNotice(null), 3000);
+    notify(`${which}${what} (박스 ${masked}개 가림)`);
   };
+  async function saveAll() {
+    if (!canArchive) return;
+    setExporting(true);
+    setZipProgress(0);
+    setError(null);
+    try {
+      const zip = await renderArchive(photos, setZipProgress);
+      download(
+        zip,
+        `pixelclean-${new Date().toISOString().replace(/[:.]/g, "-")}.zip`,
+      );
+      setPhotos((list) => markSaved(list, photos));
+      notify(`사진 ${photos.length}장을 ZIP으로 저장했습니다`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setExporting(false);
+      setZipProgress(null);
+    }
+  }
   async function save() {
     if (!image || !canExport) return;
     setExporting(true);
+    setError(null);
     try {
       download(
         await renderMasked(image.file, boxes, color, labels),
         `pixelclean-${new Date().toISOString().replace(/[:.]/g, "-")}.png`,
       );
+      setPhotos((list) => markSaved(list, [image]));
       done("PNG로 저장했습니다");
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -406,6 +448,7 @@ export default function App({
     const onKeyDown = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
       if (
+        e.defaultPrevented ||
         e.isComposing ||
         discardDialog.current?.open ||
         t.closest("input, textarea, select, [contenteditable]")
@@ -523,6 +566,7 @@ export default function App({
                 : loading
                   ? "검사 중"
                   : "검사 실패"}
+              {saved && ` · ${saved}`}
             </small>
           </div>
         )}
@@ -554,7 +598,11 @@ export default function App({
         <div className="header-actions">
           {image && (
             <>
-              <button className="button ghost" onClick={() => requestClose()}>
+              <button
+                className="button ghost"
+                disabled={exporting}
+                onClick={() => requestClose()}
+              >
                 {photos.length > 1 ? "전체 닫기" : "새 이미지"}
               </button>
               <button className="button" disabled={!canExport} onClick={save}>
@@ -601,7 +649,11 @@ export default function App({
           active={image}
           onSelect={switchPhoto}
           onAdd={() => fileInput.current?.click()}
-          onRemove={() => requestClose(true)}
+          onRemove={requestClose}
+          exporting={exporting}
+          zipProgress={zipProgress}
+          canArchive={canArchive}
+          onArchive={blind ? undefined : saveAll}
         />
       )}
       {error && (
@@ -637,7 +689,7 @@ export default function App({
                       : elapsed >= 2
                         ? "조금만 더 기다려 주세요"
                         : "민감정보를 검사하고 있습니다…"
-                  : "빈 곳 드래그: 박스 추가 · 박스 클릭: 선택 · 모서리: 크기 조절"}
+                  : "빈 곳을 드래그해 박스를 추가하고 모서리를 끌어 크기를 조절하세요."}
                 {loading && (
                   <button
                     className="text-button"
@@ -658,25 +710,7 @@ export default function App({
               )
             )}
             <Viewer
-              editor={
-                !labeling && selectedBox ? (
-                  <BoxEditor
-                    active={selectedBox}
-                    onDelete={remove}
-                    onType={(id, type) =>
-                      edit((bs) =>
-                        bs.map((b) =>
-                          b.spanId === bs.find((x) => x.id === id)?.spanId
-                            ? { ...b, type }
-                            : b,
-                        ),
-                      )
-                    }
-                    onRect={reshape}
-                    onToggle={toggle}
-                  />
-                ) : null
-              }
+              onFitScale={setFitScale}
               key={image.id}
               file={image.file}
               review={image.review}
@@ -725,15 +759,32 @@ export default function App({
                   <span className="divider" />
                 </>
               )}
-              <button aria-label="축소" onClick={() => changeZoom(-1)}>
+              <button
+                aria-label="축소"
+                disabled={
+                  !ready || scale === null || nextZoom(scale, -1) === scale
+                }
+                onClick={() => changeZoom(-1)}
+              >
                 −
               </button>
-              <span>{zoom ? `${Math.round(zoom * 100)}%` : "맞춤"}</span>
-              <button aria-label="확대" onClick={() => changeZoom(1)}>
+              <span>{ready && scale !== null ? zoomLabel(scale) : "—"}</span>
+              <button
+                aria-label="확대"
+                disabled={
+                  !ready || scale === null || nextZoom(scale, 1) === scale
+                }
+                onClick={() => changeZoom(1)}
+              >
                 +
               </button>
               <span className="divider" />
-              <button onClick={() => setZoom(null)}>화면에 맞춤</button>
+              <button
+                aria-pressed={zoom === null}
+                onClick={() => setZoom(null)}
+              >
+                화면에 맞춤
+              </button>
               {!editing && (
                 <button
                   onClick={() => setOriginal(false)}
@@ -987,7 +1038,6 @@ export default function App({
                 ),
               )
             }
-            onRect={reshape}
             onAll={(to) => edit((bs) => setAll(bs, to))}
             onEdit={() => setView("edit")}
             onAdd={() => {
@@ -1025,15 +1075,15 @@ export default function App({
         aria-describedby="discard-description"
       >
         <h2 id="discard-title">
-          {closeOne
-            ? "현재 사진을 닫을까요?"
+          {closingPhoto
+            ? `${photos.indexOf(closingPhoto) + 1}번 사진을 닫을까요?`
             : photos.length > 1
               ? "모든 사진을 닫을까요?"
               : "다른 사진을 선택하시겠습니까?"}
         </h2>
         <p id="discard-description">
-          {closeOne
-            ? "현재 사진"
+          {closingPhoto
+            ? `“${closingPhoto.file.name}”`
             : photos.length > 1
               ? `사진 ${photos.length}장 전체`
               : "작업 중인 사진"}
@@ -1048,8 +1098,8 @@ export default function App({
             취소
           </button>
           <button className="button danger" onClick={closePhotos}>
-            {closeOne
-              ? "현재 사진 닫기"
+            {closingPhoto
+              ? "이 사진 닫기"
               : photos.length > 1
                 ? "전체 닫기"
                 : "새 이미지로 이동"}

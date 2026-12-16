@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { DEFAULT_META, type DetectBox, type DetectResponse } from "./api.ts";
 import { manualBox } from "./boxes.ts";
-import { completeScan, editBoxes, newPhoto, nextScan, scanPhoto, undoEdit, validateFiles, type Photo } from "./photos.ts";
+import { completeScan, editBoxes, markSaved, needsReviewBox, newPhoto, nextScan, saveLabel, scanPhoto, undoEdit, validateFiles, type Photo } from "./photos.ts";
 
 const file = (data: string, type = "image/png") => new File([data], "same.png", { type });
 const photo = (id: number, status: Photo["status"]): Photo => ({
@@ -94,4 +94,35 @@ test("요청을 취소한 뒤 성공 응답이 도착해도 적용하지 않는�
     return Response.json(response);
   });
   await assert.rejects(scan(), { name: "AbortError" });
+});
+
+test("PNG 저장한 사진만 표시하고 편집·색·라벨 변경과 실행 취소를 구분한다", () => {
+  const a = photo(1, "ready"), b = photo(2, "ready");
+  const [saved, untouched] = markSaved([a, b], [a]);
+  assert.equal(saveLabel(saved), "저장 완료");
+  assert.equal(untouched, b);
+  assert.equal(saveLabel(untouched), "");
+  const edited = editBoxes(saved, () => [manualBox("b", [0, 0, 50, 10])], true);
+  assert.equal(saveLabel(edited), "저장 후 수정");
+  assert.equal(saveLabel(undoEdit(edited, false)), "저장 완료");
+  assert.equal(saveLabel({ ...saved, color: "#ffffff" }), "저장 후 수정");
+  assert.equal(saveLabel({ ...saved, labels: false }), "저장 후 수정");
+  assert.equal(saveLabel({ ...saved, status: "failed" }), "");
+});
+
+test("ZIP 생성 중 편집, 삭제, 추가한 사진에 잘못된 저장 표시가 생기지 않는다", () => {
+  const a = photo(1, "ready"), b = photo(2, "ready"), c = photo(3, "ready");
+  const current = [c, { ...a, labels: false }, photo(4, "ready")];
+  const result = markSaved(current, [a, b, c]);
+  assert.deepEqual(result.map((p) => p.id), [3, 1, 4]);
+  assert.deepEqual(result.map(saveLabel), ["저장 완료", "저장 후 수정", ""]);
+  assert.deepEqual(markSaved(result, result).map(saveLabel), Array(3).fill("저장 완료"));
+});
+
+test("낮은 신뢰도 또는 검토 사유가 있으면 사진과 탐지 목록에 확인 필요로 표시한다", () => {
+  const box = manualBox("b", [1, 2, 10, 10]);
+  assert.equal(needsReviewBox(box), false);
+  assert.equal(needsReviewBox({ ...box, confidence: 0.7 }), false);
+  assert.equal(needsReviewBox({ ...box, confidence: 0.69 }), true);
+  assert.equal(needsReviewBox({ ...box, reason: "needs_review" }), true);
 });

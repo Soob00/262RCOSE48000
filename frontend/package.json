@@ -7,9 +7,10 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "test": "node --experimental-strip-types --test src/boxes.test.ts src/annotation.test.ts src/export.test.ts src/photos.test.ts"
+    "test": "node --experimental-strip-types --test src/boxes.test.ts src/annotation.test.ts src/export.test.ts src/photos.test.ts src/archive.test.ts src/zoom.test.ts"
   },
   "dependencies": {
+    "fflate": "^0.8.3",
     "pretendard": "^1.3.9",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
