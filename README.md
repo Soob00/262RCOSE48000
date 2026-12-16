@@ -1,92 +1,163 @@
-# 픽셀클린 (PixelClean)
+<h1 align="center">
+  <img src="frontend/public/pixelclean-logo.png" width="72" alt=""><br>
+  PixelClean · 픽셀클린
+</h1>
 
-스크린샷에서 API 키·비밀번호를 찾아 단색 박스로 가리는 로컬 도구입니다. 여러 장을 선택하면 순서대로 검사합니다. 사진별로 가릴 영역을 확인한 뒤 PNG로 저장하거나 복사할 수 있습니다.
+<p align="center">
+  <strong>스크린샷을 공유하기 전에 API 키와 비밀번호를 내 컴퓨터에서 찾아 가립니다.</strong><br>
+  여러 장을 한 번에 검사하고, 사진마다 가릴 부분을 확인한 뒤 PNG나 ZIP으로 저장하세요.
+</p>
 
-기본 설정(`PIXELCLEAN_SCOPE=mvp`)에서는 개발 시크릿만 탐지합니다. 이메일·전화번호 등 개인정보도 검사하려면 `PIXELCLEAN_SCOPE=all`로 서버를 시작하세요. 작거나 흐린 글씨는 편집 화면의 점선 영역을 직접 확인하세요.
+<p align="center">
+  <a href="#빠른-시작">빠른 시작</a> ·
+  <a href="#탐지-범위">탐지 범위</a> ·
+  <a href="#검수와-저장">검수와 저장</a> ·
+  <a href="#명령줄-사용">명령줄 사용</a> ·
+  <a href="#개발-문서">개발 문서</a>
+</p>
 
+> [!IMPORTANT]
+> **기본 설정에서는 이메일과 전화번호 등 개인정보를 검사하지 않습니다.** 개인정보가 포함된 화면은 [탐지 범위](#탐지-범위)를 `all`로 바꾸세요. 작은 글씨나 흐린 글씨는 놓칠 수 있으니 공유 전에 미리보기를 확인하세요.
+
+## 빠른 시작
+
+**Python 3.10 이상**과 **Node.js 및 npm**이 필요합니다. Node.js는 [CI](.github/workflows/ci.yml)와 같은 24를 권장합니다. GPU는 필요 없습니다. macOS에서는 먼저 `brew install libomp`로 LightGBM 실행에 필요한 라이브러리를 설치하세요.
+
+### 1. 저장소를 받고 화면 빌드하기
+
+```sh
+git clone -b master https://github.com/Soob00/pixelclean.git
+cd pixelclean
+npm --prefix frontend ci
+npm --prefix frontend run build
 ```
-스크린샷 → OCR → 후보 찾기(룰 · 구조 후보 · AI) → 판별(진짜만) → 박스 → 검수 화면 → 단색 PNG
-```
 
-## 역할별로 읽을 것 — 자기 줄만 보면 된다
+### 2. 로컬 서버 시작하기
 
-| 담당 | 읽을 것 | 작업 폴더 |
-| --- | --- | --- |
-| **프론트** | [frontend/README.md](frontend/README.md) — 실행, 여러 사진 검수, 내보내기 | `frontend/` (React + TypeScript + Vite) |
-| **백엔드** | [docs/contracts.md](docs/contracts.md) — API 계약(1.4: `span_id`·`/meta`·로컬 전용 반영). 남은 일은 `rule_id`·`/feedback`(팀 결정 대기) | `pixelclean/server/`, `pixelclean/blocks/`, `pixelclean/schema.py` |
-| **데이터** | [evalset/README.md](evalset/README.md) — 실제 화면 평가셋 만드는 법 · 템플릿은 `pixelclean/data/synth/templates.py` 끝에만 추가 | `evalset/`, `pixelclean/data/synth/` |
-| **AI** | [docs/HANDOFF.md](docs/HANDOFF.md) — 수치·실험 기록·지뢰 (길다. AI 담당만) | `pixelclean/detect/`, `pixelclean/eval/`, `scripts/gpu_run.sh` |
+저장소 루트에서 운영체제에 맞는 명령을 실행하세요. 처음에는 OCR 모델을 내려받기 위해 인터넷 연결이 필요할 수 있습니다.
 
-전체 일정과 역할은 팀 계획 문서(Claude Docs 링크는 팀 채팅에). 서로 만나는 지점은 둘: 백엔드 ↔ 프론트 = `docs/contracts.md`, 백엔드 ↔ AI = `pixelclean/detect/pipeline.py::detect()`(텍스트 블록 → 스팬, 순수 함수).
-
-## 실행 (GPU 불필요, 5분)
-
-Python 3.10 이상이 필요하다 — `python --version`(macOS·Linux는 `python3 --version`)으로 먼저 확인한다.
-
-Windows (PowerShell):
-
-```powershell
-python -m venv .venv
-.venv\Scripts\python -m pip install -e ".[ocr,server,synth,dev]"
-.venv\Scripts\python -m pytest -q                   # 전부 passed(몇 개 skipped)면 정상
-.venv\Scripts\python -m pixelclean.server --open    # 첫 실행 때 OCR 모델 자동 다운로드. 화면이 빌드돼 있으면 브라우저가 열린다
-```
-
-macOS / Linux:
+**macOS · Linux**
 
 ```bash
-brew install libomp                                 # macOS만 — 판별기(LightGBM)가 쓴다. 없으면 libomp.dylib를 못 찾는다는 오류
-python3 -m venv .venv                               # macOS 기본 python3는 3.9라 안 된다 — brew install python@3.12 뒤 python3.12 -m venv .venv
-.venv/bin/python -m pip install -e ".[ocr,server,synth,dev]"
-.venv/bin/python -m pytest -q
+python3 -m venv .venv
+.venv/bin/python -m pip install -e ".[ocr,server]"
 .venv/bin/python -m pixelclean.server --open
 ```
 
-- `python -m pixelclean.server`는 이 컴퓨터(`127.0.0.1:8000`)에서만 받고 접속 기록(클라이언트 주소)을 남기지 않는다. 화면이 빌드돼 있지 않으면
-  `--open`이어도 브라우저를 열지 않는다(API만 뜬다). 뜨면
-  `http://127.0.0.1:8000/health` → `{"ok": true, ...}`. API는 [contracts.md](docs/contracts.md) 2절. 서버만 돌릴 때 필요한 것은 `.[ocr,server]`다.
-- **시연 (백엔드 + 화면)**: 화면을 한 번 빌드하면 서버가 같은 주소에서 내준다 — `frontend` 폴더에서 `npm ci` 뒤 `npm run build`(Node 20.19
-  이상의 20.x 또는 22.12 이상 — Vite 8 요구), 그다음 저장소 폴더에서 `python -m pixelclean.server --open`. 화면을 고치는 중이면 서버는 그대로
-  두고 `frontend` 폴더에서 `npm run dev` → `http://localhost:5173`(개발 서버가 `/api`를 8000으로 넘긴다). 명령을 `&&`로 잇지 않은 것은
-  Windows PowerShell 5.1에서 문법 오류이기 때문이다.
-- uvicorn을 직접 띄울 때: `python -m uvicorn pixelclean.server.app:app --port 8000 --no-access-log --ws none`(빌드된 화면이 있으면 화면도
-  내준다). `--ws none`은 이 앱에 없는 웹소켓을 끈다 — 핸드셰이크가 남기는 로그 줄은 앱이 거르지만, 쓰지 않는 프로토콜은 열어 두지 않는다.
-  Windows·파이썬 3.12 이상에서는 이렇게 띄우면 끌 때 Ctrl+C를 두 번 눌러도 열린 연결(돌던 분석·줄 선 요청, 멈춘 업로드)이 끝나야 꺼진다
-  (uvloop이 없다) — 평소에는 실행기로 띄운다(계약 2절).
-- 예전에 만든 venv라면 위 설치 줄(`pip install -e ".[ocr,server,synth,dev]"`)을 한 번 더 돌린다 — 서버는 Starlette 1.1 이상이 필요하다(보안 수정).
-  `-U`는 붙이지 않는다(OCR 패키지까지 올라가 결과가 바뀔 수 있다).
-- 터미널 시연: `.venv\Scripts\python scripts\demo.py --noise` — 룰 / 룰+구조 후보 / 전체가 같은 텍스트에서 뭘 잡는지.
-- 서버 없이 이미지 하나 가리기: `.venv\Scripts\python -m pixelclean.cli mask shot.png` → `shot.masked.png` (단색 박스, 새 캔버스. `scan`은 박스 목록 JSON).
-- 탐지기 동결판은 `rules-v3.13.1`입니다. [v3.13 병합 결과](docs/MERGE_v3.13.md)와 [v3.13.1의 모델 로딩·검수 알림 변경점](docs/STATUS_2026-12-01_v3.13.1.html)을 참고하세요.
-- 시연 이미지: `demo/*.png` (전부 가짜 값).
+**Windows PowerShell**
 
-## 모두가 지킬 것
-
-- **실제 키·비밀번호·개인정보를 코드·테스트·이미지·git에 넣지 않는다.** 가짜 값은 `python -c "from pixelclean.data.synth.fakes import Fakes; f=Fakes(); print(f.github_pat(), f.password())"`.
-- 마스킹은 단색 박스만(블러·모자이크 금지). 내보내기는 새 캔버스에 재인코딩. 이미지·OCR 텍스트는 어디에도 저장하지 않는다.
-- 평가용 데이터(실제 평가셋 등)는 학습에 쓰지 않는다 — 코드가 막는다(`pixelclean/data/loaders.check_role`).
-- 커밋 전 `pytest -q` 통과. 클론한 뒤 한 번 `git config core.hooksPath scripts/githooks`를 실행하면 커밋할 때 자동으로 돈다(동결·커밋 금지 파일 검사 포함, [docs/HARNESS.md](docs/HARNESS.md)).
-
-## 폴더
-
-```
-pixelclean/          파이썬 패키지 — ocr/ blocks/ server/(백엔드) · detect/ data/ eval/(AI) · schema.py taxonomy.yaml config/
-frontend/            여러 사진 검수·편집·내보내기 화면
-evalset/             실제 화면 평가셋 (내용은 git 제외)
-docs/                FRONTEND_REQUEST · contracts · HANDOFF · MODEL_CARD · REPORT · RELATED_WORK
-models/              기본 판별기 stage2_lgbm.txt (다른 모델 파일은 git 제외)
-demo/  scripts/  tests/
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".[ocr,server]"
+.\.venv\Scripts\python.exe -m pixelclean.server --open
 ```
 
-## AI 담당용 명령 (다른 담당은 안 봐도 됨)
+기본 주소는 <http://127.0.0.1:8000/>입니다. 터미널에서 `Ctrl+C`로 종료하고, 다음부터는 위의 마지막 줄만 실행하세요.
 
-| 작업 | 명령 |
+<details>
+<summary>화면이 열리지 않을 때</summary>
+
+- [서버 상태](http://127.0.0.1:8000/health)에서 `ok`가 `true`인데 화면이 없다면 `frontend/dist/index.html`이 있는지 확인하세요. 빌드 결과가 없으면 API만 실행됩니다. `npm --prefix frontend run build`를 실행하고 서버를 다시 시작하세요.
+- 8000번 포트를 이미 사용 중이라면 서버 실행 명령 끝에 `--port 8001`을 붙여 <http://127.0.0.1:8001/>로 접속하세요.
+
+</details>
+
+### 3. 예시로 확인하기
+
+**파일 선택**에서 [채팅](demo/demo_chat.png)과 [브라우저](demo/demo_browser.png) 예시를 함께 열어 보세요. [demo/](demo/)의 이미지는 모두 가짜 데이터를 사용합니다.
+
+| 채팅 예시에서 가려지는 항목 | 기본 설정 (`mvp`) | 개인정보 포함 (`all`) |
+| --- | :---: | :---: |
+| 임시 비밀번호 | 가림 | 가림 |
+| 토큰 | 가림 | 가림 |
+| 이메일 주소 | 그대로 표시 | 가림 |
+
+## 탐지 범위
+
+기본값 `mvp`는 API 키, 토큰, 비밀번호, 접속 문자열, 개인 키를 검사합니다. `all`은 여기에 이메일, 전화번호, 주민등록번호, 카드번호, 계좌번호 등을 추가합니다. 화면의 **민감도**는 애매한 후보까지 가릴지 조절하며, 검사 대상의 종류는 바꾸지 않습니다.
+
+개인정보도 검사하려면 실행 중인 서버를 종료한 뒤 아래 명령으로 다시 시작하세요. [서버 상태](http://127.0.0.1:8000/health)의 `scope`가 `all`이면 적용된 상태입니다.
+
+```bash
+# macOS · Linux
+PIXELCLEAN_SCOPE=all .venv/bin/python -m pixelclean.server --open
+```
+
+```powershell
+# Windows PowerShell
+$env:PIXELCLEAN_SCOPE = "all"
+.\.venv\Scripts\python.exe -m pixelclean.server --open
+```
+
+PowerShell에서는 설정이 현재 터미널에 남습니다. 기본값으로 돌아가려면 `$env:PIXELCLEAN_SCOPE = "mvp"`를 실행하고 서버를 다시 시작하세요.
+
+## 검수와 저장
+
+1. **사진 추가** — 파일 선택, 드래그 앤 드롭, 붙여넣기로 여러 장을 추가하면 순서대로 검사합니다. PNG, JPEG, WebP를 지원하며 한 장당 최대 15MB, 4천만 픽셀입니다.
+2. **편집** — 사진을 선택하고 빈 곳을 드래그해 가릴 영역을 추가하세요. 박스를 끌거나 방향키로 옮기고, 모서리를 끌어 크기를 조절합니다. **주황색 점선**은 글자를 읽기 어려운 곳으로, 표시만으로는 가려지지 않습니다.
+3. **미리보기** — 사진마다 가릴 부분이 모두 덮였는지 확인하세요. 특히 여러 줄에 걸친 토큰은 끝부분까지 확인하세요.
+4. **저장** — 현재 사진은 **PNG 저장** 또는 **클립보드 복사**를 선택하세요. 모든 사진의 검사가 끝나면 **전체 저장 (ZIP)**으로 목록 순서대로 PNG를 받을 수 있습니다. 실패한 사진은 다시 검사하거나 목록에서 닫아 주세요.
+
+**저장 완료**는 브라우저에 다운로드를 요청했다는 뜻입니다. 클립보드 복사는 저장 상태를 바꾸지 않습니다. 그 뒤 가림 영역을 바꾸면 **저장 후 수정**으로 표시됩니다. 사진을 닫거나 페이지를 새로고침하면 편집 내용이 사라지므로 먼저 다운로드를 확인하세요.
+
+## 명령줄 사용
+
+이미지 한 장은 웹 서버나 Node.js 없이 처리할 수 있습니다. 저장소 루트에서 Python 가상환경을 활성화한 뒤 실행하세요. macOS·Linux는 `source .venv/bin/activate`, PowerShell은 `.\.venv\Scripts\Activate.ps1`을 사용합니다.
+
+```sh
+python -m pip install -e ".[ocr]"
+python -m pixelclean.cli scan demo/demo_chat.png
+python -m pixelclean.cli mask demo/demo_chat.png -o masked.png
+```
+
+`scan`은 민감한 값 자체를 제외하고 탐지 종류와 좌표 등을 JSON으로 출력합니다. `mask`는 기본 가림 설정을 적용한 새 PNG를 만듭니다. `-o`를 생략하면 원본과 같은 폴더에 `demo_chat.masked.png`가 생성됩니다.
+
+## 동작 방식
+
+- **인식** — RapidOCR로 글자와 위치를 읽고, 줄바꿈으로 나뉜 텍스트를 블록으로 합칩니다.
+- **탐지** — 규칙과 주변 문맥에서 후보를 찾고 [LightGBM 모델](models/stage2_lgbm.txt)로 판별합니다. 찾아낸 문자열을 원본 이미지의 좌표로 변환합니다.
+- **내보내기** — 브라우저가 선택한 영역을 불투명한 단색으로 덮고 새 PNG로 인코딩합니다. 원본 파일은 변경하지 않으며 원본의 EXIF 정보도 복사하지 않습니다.
+
+기본 서버는 `127.0.0.1`에서만 요청을 받습니다. 이미지와 OCR 원문은 로컬 메모리에서 처리하며 서버의 파일이나 로그에 남기지 않습니다.
+
+## 개발 문서
+
+| 작업 | 참고 자료 |
 | --- | --- |
-| 텍스트 ablation 표 (홀드아웃) | `python -m pixelclean.eval.ablation --n 300 --noise 0.03 --split holdout` |
-| 이미지 E2E | `python -m pixelclean.eval.e2e --n 50` |
-| 합성 학습셋 (렌더 → OCR → 라벨) | `python -m pixelclean.data.synth.build --n 5000 --split train --out data/synth_v1.jsonl` |
-| 판별기 재학습 (MSR 창 + 절차적 합성, v3.1) | `PIXELCLEAN_MSR_WINDOWS=<창 폴더> python -m pixelclean.detect.filter.train_v3 --msr-dir <창 폴더> --out models/stage2_lgbm.txt --num-leaves 31 --lr 0.1` |
-| 문맥 모델 학습 (GPU 서버) | `bash scripts/gpu_run.sh setup / train / eval` |
+| 검수 화면 개발 | [프론트엔드 실행과 테스트](frontend/README.md) |
+| 서버 연동 | [API 계약 1.4](docs/contracts.md) · [탐지 유형](pixelclean/taxonomy.yaml) · [민감도 설정](pixelclean/config/presets.yaml) |
+| 탐지기 개발 | [모델 카드](docs/MODEL_CARD.md) · [실험 기록](docs/HANDOFF.md) · [관련 연구](docs/RELATED_WORK.md) |
+| 데이터와 평가 | [평가셋 구성](evalset/README.md) · [라벨링 가이드](docs/REDTEAM_GUIDE.md) · [동결 규칙과 검증](docs/HARNESS.md) |
 
-판별 모듈만 쓰기(OCR 없이): `from pixelclean.detect.pipeline import detect; detect(["DB_PASS=...\n담당자 010-0000-0000"])`.
-`pixelclean/detect/rules/gitleaks.toml`은 [gitleaks](https://github.com/gitleaks/gitleaks)(MIT) 기본 설정 사본이다.
+<details>
+<summary>개발 서버와 테스트 명령</summary>
+
+가상환경을 활성화하고 빠른 시작의 화면 빌드를 마친 뒤 저장소 루트에서 실행합니다.
+
+```sh
+python -m pip install -e ".[ocr,server,synth,dev]"
+python scripts/harness.py check-freeze
+python -m pytest -q
+npm --prefix frontend test
+npm --prefix frontend run build
+```
+
+화면을 개발할 때는 백엔드를 8000번 포트에 띄우고 별도 터미널에서 `npm --prefix frontend run dev`를 실행합니다. <http://localhost:5173/>에서 `/api` 요청을 백엔드로 전달합니다.
+
+</details>
+
+<details>
+<summary>탐지기 평가와 학습 자료</summary>
+
+```sh
+python -m pixelclean.eval.ablation --n 300 --noise 0.03 --split holdout
+python -m pixelclean.eval.e2e --n 50
+```
+
+[동결판 변경 기록](docs/STATUS_2026-12-01_v3.13.1.html) · [합성 데이터 생성](pixelclean/data/synth/build.py) · [판별기 학습](pixelclean/detect/filter/train_v3.py) · [GPU 학습 스크립트](scripts/gpu_run.sh)
+
+</details>
+
+**실제 키, 비밀번호, 개인정보를 코드·테스트·예시 이미지에 넣지 마세요.** 평가용 데이터는 학습에 사용하지 않습니다.
+
+[탐지 규칙 파일](pixelclean/detect/rules/gitleaks.toml)은 [Gitleaks](https://github.com/gitleaks/gitleaks)의 기본 설정을 사용합니다(MIT).
