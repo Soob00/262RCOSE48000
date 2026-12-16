@@ -3,6 +3,7 @@ import {
   type CSSProperties,
   type PointerEvent,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -11,9 +12,10 @@ import { drawMasks } from "./export.ts";
 import { typeInfo } from "./taxonomy.ts";
 
 interface Props {
-  url: string;
+  file: File;
   size: [number, number] | null;
   boxes: Box[];
+  review: Rect[];
   selected: string | null;
   loading: boolean;
   labeling: boolean; // 라벨링 모드에서는 가림 여부를 보여 주지 않는다 (모든 박스가 정답 후보)
@@ -26,7 +28,6 @@ interface Props {
   onError: () => void;
   onGestureStart: () => void;
   onGestureEnd: () => void;
-  onLoad: (size: [number, number]) => void;
   onBoxClick: (id: string) => void;
   onSelect: (id: string | null) => void;
   onChange: (id: string, box: Rect) => void;
@@ -76,9 +77,10 @@ const place = ([x, y, w, h]: Rect, [W, H]: [number, number]) => ({
 });
 
 export default function Viewer({
-  url,
+  file,
   size,
   boxes,
+  review,
   selected,
   loading,
   labeling,
@@ -91,7 +93,6 @@ export default function Viewer({
   onError,
   onGestureStart,
   onGestureEnd,
-  onLoad,
   onBoxClick,
   onSelect,
   onChange,
@@ -99,6 +100,24 @@ export default function Viewer({
 }: Props) {
   const preview = useRef<HTMLCanvasElement>(null);
   const sourceImage = useRef<HTMLImageElement>(null);
+  // 검증된 활성 사진만 브라우저에 올린다. 사진을 바꾸거나 닫으면 URL도 해제한다.
+  const hasSize = size !== null;
+  const [source, setSource] = useState<{ file: File; url: string } | null>(
+    null,
+  );
+  useEffect(() => {
+    if (!hasSize) {
+      setSource(null);
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    setSource({ file, url });
+    return () => URL.revokeObjectURL(url);
+  }, [file, hasSize]);
+  const url = source?.file === file ? source.url : null;
+  const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
+  const loaded = hasSize && !!url && loadedUrl === url && !loading;
+  const showPreview = loaded && !editing && !original;
   const frame = useRef<HTMLDivElement>(null);
   const [available, setAvailable] = useState<[number, number]>([800, 600]);
   const [interacting, setInteracting] = useState(false);
@@ -114,22 +133,25 @@ export default function Viewer({
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
-  useEffect(() => {
-    if (!size || !preview.current || !sourceImage.current?.complete) return;
+  // 사진을 전환할 때 현재 사진의 로드와 검사 결과를 모두 기다린 뒤 화면에 그린다.
+  // JPEG의 DPI에 따라 달라지는 naturalWidth 대신 내보내기에 쓰는 비트맵 크기로 그린다.
+  useLayoutEffect(() => {
+    if (!showPreview || !size || !preview.current || !sourceImage.current)
+      return;
     const ctx = preview.current.getContext("2d")!;
     ctx.clearRect(0, 0, size[0], size[1]);
-    ctx.drawImage(sourceImage.current, 0, 0);
+    ctx.drawImage(sourceImage.current, 0, 0, size[0], size[1]);
     drawMasks(ctx, boxes, color, labels);
-  }, [size, boxes, color, labels]);
+  }, [showPreview, size, boxes, color, labels]);
   useEffect(() => {
-    if (selected && editing)
+    if (loaded && selected && editing)
       document
         .getElementById(`canvas-${selected}`)
         ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [selected, editing]);
+  }, [loaded, selected, editing]);
   const [popup, setPopup] = useState({ left: 16, top: 64 });
   useEffect(() => {
-    if (!selected || !editing || !frame.current) return;
+    if (!loaded || !selected || !editing || !frame.current) return;
     const position = () => {
       const box = document
         .getElementById(`canvas-${selected}`)
@@ -161,7 +183,7 @@ export default function Viewer({
       el.removeEventListener("scroll", position);
       window.removeEventListener("resize", position);
     };
-  }, [selected, editing, boxes, zoom, available]);
+  }, [loaded, selected, editing, boxes, zoom, available]);
   const scale = size
     ? (zoom ?? Math.min(1, available[0] / size[0], available[1] / size[1]))
     : 1;
@@ -182,7 +204,7 @@ export default function Viewer({
   }
 
   function onPointerDown(e: PointerEvent<HTMLDivElement>) {
-    if (e.button !== 0 || !size || loading || !editing || original) return;
+    if (e.button !== 0 || !size || !loaded || !editing || original) return;
     const el = e.target as HTMLElement;
     const hit = boxes.find(
       (b) => b.id === el.closest<HTMLElement>("[data-id]")?.dataset.id,
@@ -284,7 +306,7 @@ export default function Viewer({
           style={
             size
               ? { width: size[0] * scale, height: size[1] * scale }
-              : undefined
+              : { width: "100%", height: "100%" }
           }
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
@@ -296,34 +318,47 @@ export default function Viewer({
             onGestureEnd();
           }}
         >
-          <img
-            ref={sourceImage}
-            src={url}
-            onError={onError}
-            alt="검사할 스크린샷"
-            draggable={false}
-            onLoad={(e) =>
-              onLoad([
-                e.currentTarget.naturalWidth,
-                e.currentTarget.naturalHeight,
-              ])
-            }
-          />
+          {size && url && (
+            <img
+              key={url}
+              ref={sourceImage}
+              src={url}
+              onError={onError}
+              alt="검사할 스크린샷"
+              draggable={false}
+              onLoad={() => setLoadedUrl(url)}
+              style={{
+                visibility:
+                  loaded && (editing || original) ? "visible" : "hidden",
+              }}
+            />
+          )}
           {size && (
             <canvas
               ref={preview}
               width={size[0]}
               height={size[1]}
               className="masked-preview"
-              style={{
-                visibility:
-                  !editing && !original && !loading ? "visible" : "hidden",
-              }}
+              style={{ visibility: showPreview ? "visible" : "hidden" }}
               role="img"
               aria-label={`가린 이미지 미리보기, 가린 항목 ${new Set(boxes.filter((b) => b.masked).map((b) => b.spanId)).size}개`}
             />
           )}
           {size &&
+            loaded &&
+            editing &&
+            !labeling &&
+            !original &&
+            review.map((rect, i) => (
+              <div
+                key={i}
+                className="ocr-review"
+                aria-hidden="true"
+                style={place(rect, size)}
+              />
+            ))}
+          {size &&
+            loaded &&
             editing &&
             !original &&
             [...boxes]
@@ -339,6 +374,8 @@ export default function Viewer({
                     style={
                       {
                         ...place(b.box, size),
+                        borderStyle:
+                          b.reason === "needs_review" ? "dashed" : undefined,
                         "--color": `var(--cat-${b.source === "manual" ? "manual" : info.group === "secret" ? "secret" : info.group === "pii" ? "pii" : "manual"})`,
                       } as CSSProperties
                     }
@@ -349,6 +386,7 @@ export default function Viewer({
                         {info.label}
                         {b.confidence !== null &&
                           ` ${Math.round(b.confidence * 100)}%`}
+                        {b.reason === "needs_review" && " · 확인 필요"}
                       </span>
                     )}
                     {CORNERS.map((c) => (
@@ -368,21 +406,16 @@ export default function Viewer({
           )}
         </div>
       </div>
-      {editing &&
-        selected &&
-        !original &&
-        !interacting &&
-        !loading &&
-        editor && (
-          <div
-            className="box-popover"
-            role="dialog"
-            aria-label="박스 편집"
-            style={popup}
-          >
-            {editor}
-          </div>
-        )}
+      {editing && selected && !original && !interacting && loaded && editor && (
+        <div
+          className="box-popover"
+          role="dialog"
+          aria-label="박스 편집"
+          style={popup}
+        >
+          {editor}
+        </div>
+      )}
     </>
   );
 }

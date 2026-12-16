@@ -1,4 +1,5 @@
 import type { DetectBox, Reason, Source } from './api.ts'
+import { knownType } from './taxonomy.ts'
 
 export type Rect = [number, number, number, number] // 원본 이미지 픽셀 x, y, w, h
 
@@ -15,10 +16,12 @@ export interface Box {
   text: string // 라벨링 모드에서 주석자가 적는 화면 속 가짜 값. 서버는 글자를 주지 않는다
 }
 
-// 백엔드가 id·span_id를 채우기 전까지는 박스마다 id를 붙이고, 그 id를 묶음 id로도 쓴다
-export function fromResponse(boxes: DetectBox[]): Box[] {
+// 구버전 서버의 빈 ID를 보완한다. 모르는 유형은 가린 상태로 검수하게 한다.
+export function fromResponse(boxes: DetectBox[], excluded: string[] = []): Box[] {
   return boxes.map((b, i) => {
     const id = b.id || `b${i}`
+    const known = knownType(b.type)
+    const masked = !known || b.masked_by_default
     return {
       id,
       spanId: b.span_id || id,
@@ -27,8 +30,8 @@ export function fromResponse(boxes: DetectBox[]): Box[] {
       confidence: b.confidence,
       box: b.box,
       source: b.source,
-      maskedByDefault: b.masked_by_default,
-      masked: b.masked_by_default,
+      maskedByDefault: masked,
+      masked: !known || (masked && !excluded.includes(b.type)),
       reason: b.reason ?? null,
       text: '',
     }

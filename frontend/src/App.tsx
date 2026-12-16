@@ -1,15 +1,22 @@
 import { useEffect, useRef, useState } from "react";
-import { buildAnnotation, problems, type ScreenMeta } from "./annotation.ts";
-import { detect, type LatencyMs, type Preset } from "./api.ts";
+import { buildAnnotation, problems } from "./annotation.ts";
+import type { ServerMeta, Preset } from "./api.ts";
+import {
+  editBoxes,
+  newPhoto,
+  undoEdit,
+  validateFiles,
+  type Photo,
+} from "./photos.ts";
+import { usePhotos } from "./usePhotos.ts";
+import PhotoBar from "./PhotoBar.tsx";
 import BoxList from "./BoxList.tsx";
 import {
   type Box,
-  fromResponse,
   linkSpans,
   manualBox,
   moveBy,
   type Rect,
-  replaceServerBoxes,
   setAll,
   toggleSpan,
   unlinkBox,
@@ -19,11 +26,8 @@ import LabelPanel from "./LabelPanel.tsx";
 import Viewer from "./Viewer.tsx";
 import { KeysHelp, MaskSettings, Segmented, TARGETS } from "./Controls.tsx";
 import ResultPanel, { BoxEditor } from "./ResultPanel.tsx";
-import { typeInfo } from "./taxonomy.ts";
 import { CategoryIcon } from "./CategoryIcon.tsx";
 
-const ACCEPTED = ["image/png", "image/jpeg", "image/webp"];
-const MAX_BYTES = 15 * 1024 * 1024; // 백엔드 상한과 같게. GET /meta가 생기면 limits.max_upload_bytes로 바꾼다
 function stored(key: string, fallback: string) {
   try {
     return localStorage.getItem(key) ?? fallback;
@@ -37,42 +41,34 @@ const ARROWS: Record<string, [number, number]> = {
   ArrowUp: [0, -1],
   ArrowDown: [0, 1],
 };
-// ?blind — 레드팀 평가셋 라벨링(docs/REDTEAM_GUIDE.md). 탐지를 부르지 않아 모델 박스가 정답에 섞이지 않는다. 백엔드 없이 돈다
-const BLIND = new URLSearchParams(location.search).has("blind");
-
-export default function App() {
-  // 이미지는 메모리(object URL)에만 둔다 — 서버·로컬 저장소에 남기지 않는다
-  const [image, setImage] = useState<{ file: File; url: string } | null>(null);
-  const [size, setSize] = useState<[number, number] | null>(null); // 원본 픽셀 크기 (이미지가 뜬 뒤에 정해진다)
-  const [boxes, setBoxes] = useState<Box[]>([]);
+export default function App({
+  config,
+  offline,
+  blind,
+}: {
+  config: ServerMeta;
+  offline: boolean;
+  blind: boolean;
+}) {
+  const [activeId, setActiveId] = useState<number | null>(null);
+  const nextId = useRef(1);
+  const annotator = useRef("");
   const [selected, setSelected] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [color, setColor] = useState(() => {
+  const [defaultColor, setColor] = useState(() => {
     const v = stored("pixelclean.color", "#000000");
     return MASK_COLORS.some((c) => c.value === v) ? v : "#000000";
   });
   const [preset, setPreset] = useState<Preset>(() => {
-    const v = stored("pixelclean.preset", "balanced");
-    return v === "strict" || v === "relaxed" ? v : "balanced";
+    const v = stored("pixelclean.preset", config.default_preset);
+    return config.presets.find((p) => p === v) ?? config.default_preset;
   });
   const [notice, setNotice] = useState<string | null>(null);
-  const [latency, setLatency] = useState<
-    (LatencyMs & { roundtrip: number }) | null
-  >(null);
   const [dragging, setDragging] = useState(false); // 파일을 창 위로 끌고 오는 중
   // 라벨링 모드(평가셋 정답 만들기): 박스마다 타입·값을 적고 화면 정보를 붙여 JSON으로 내보낸다
-  const [labeling, setLabeling] = useState(BLIND);
-  const [meta, setMeta] = useState<ScreenMeta>({
-    file: "",
-    screenKind: "",
-    conditions: [],
-    annotator: "",
-  });
+  const [labeling, setLabeling] = useState(blind);
   const [picked, setPicked] = useState<string[]>([]);
-  const dirty = useRef(false); // 마지막 라벨 내보내기 뒤에 손댄 게 있나 — 새 이미지·탭 닫기 전에 물어본다
   const fileInput = useRef<HTMLInputElement>(null);
-  const pending = useRef<AbortController | null>(null);
   const nextManual = useRef(0);
   const nextSpan = useRef(0);
   const [view, setView] = useState<"preview" | "edit">("preview");
@@ -81,7 +77,7 @@ export default function App() {
     window.addEventListener("hashchange", sync);
     return () => window.removeEventListener("hashchange", sync);
   }, []);
-  const [labels, setLabels] = useState(
+  const [defaultLabels, setLabels] = useState(
     () => stored("pixelclean.labels", "true") === "true",
   );
   const [theme, setTheme] = useState(() =>
@@ -100,19 +96,34 @@ export default function App() {
   const [original, setOriginal] = useState(false);
   const [zoom, setZoom] = useState<number | null>(null);
   const [elapsed, setElapsed] = useState(0);
-  const [ready, setReady] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [past, setPast] = useState<Box[][]>([]);
-  const [future, setFuture] = useState<Box[][]>([]);
+  const { photos, setPhotos, updatePhoto } = usePhotos(
+    config.limits.max_pixels,
+    preset,
+    excluded,
+    blind,
+  );
+  const image = photos.find((p) => p.id === activeId);
+  const size = image?.size ?? null;
+  const boxes = image?.boxes ?? [];
+  const ready = image?.status === "ready";
+  const waiting = image?.status === "waiting";
+  const loading = waiting || image?.status === "scanning";
+  const color = image?.color ?? defaultColor;
+  const labels = image?.labels ?? defaultLabels;
+  const targets = TARGETS.filter((t) =>
+    t.types.some((type) => config.types.includes(type)),
+  );
+  const hasPii = targets.some((t) => t.group === "pii");
   const gestureActive = useRef(false);
   const gestureRecorded = useRef(false);
   const discardDialog = useRef<HTMLDialogElement>(null);
-  const discardAction = useRef<(() => void) | null>(null);
+  const [closeOne, setCloseOne] = useState(false);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     try {
-      localStorage.setItem("pixelclean.color", color);
-      localStorage.setItem("pixelclean.labels", String(labels));
+      localStorage.setItem("pixelclean.color", defaultColor);
+      localStorage.setItem("pixelclean.labels", String(defaultLabels));
       localStorage.setItem("pixelclean.preset", preset);
       localStorage.setItem("pixelclean.theme", theme);
       localStorage.setItem("pixelclean.excluded", JSON.stringify(excluded));
@@ -120,54 +131,70 @@ export default function App() {
       /* Private browsing may disable settings storage. */
     }
     document.documentElement.dataset.theme = theme;
-  }, [color, labels, preset, theme, excluded]);
+  }, [defaultColor, defaultLabels, preset, theme, excluded]);
   useEffect(() => {
     if (!loading) return;
     setElapsed(0);
     const timer = setInterval(() => setElapsed((v) => v + 1), 1000);
     return () => clearInterval(timer);
-  }, [loading]);
+  }, [loading, waiting, activeId]);
   useEffect(
     () => () => {
-      pending.current?.abort();
       if (toastTimer.current) clearTimeout(toastTimer.current);
     },
     [],
   );
-  function guard(action: () => void, alwaysConfirm = false) {
-    if (alwaysConfirm || (dirty.current && labeling)) {
-      discardAction.current = action;
-      discardDialog.current?.showModal();
-    } else action();
+  function switchPhoto(id: number | null) {
+    if (activeId === id) return;
+    setActiveId(id);
+    setOriginal(false);
+    setSelected(null);
+    setPicked([]);
+    setZoom(null);
+    setError(null);
+    setNotice(null);
+    gestureActive.current = false;
   }
-  function reset() {
-    guard(() => {
-      pending.current?.abort();
-      setImage(null);
-      setSize(null);
-      setBoxes([]);
-      setSelected(null);
-      setLoading(false);
-      setReady(false);
-      setError(null);
-      setPast([]);
-      setFuture([]);
-      setOriginal(false);
-      dirty.current = false;
-    }, true);
+
+  function requestClose(one = false) {
+    setCloseOne(one);
+    discardDialog.current?.showModal();
   }
-  function undo(redo = false) {
-    const source = redo ? future : past;
-    if (!source.length) return;
-    setBoxes(source[source.length - 1]);
-    if (redo) {
-      setFuture(source.slice(0, -1));
-      setPast((p) => [...p, boxes].slice(-50));
+
+  function closePhotos() {
+    discardDialog.current?.close();
+    if (closeOne && image && photos.length > 1) {
+      const index = photos.indexOf(image);
+      switchPhoto((photos[index + 1] ?? photos[index - 1]).id);
+      setPhotos((list) => list.filter((p) => p.id !== image.id));
     } else {
-      setPast(source.slice(0, -1));
-      setFuture((p) => [...p, boxes].slice(-50));
+      setPhotos([]);
+      switchPhoto(null);
+      setView("preview");
+      setLabeling(blind);
     }
-    dirty.current = true;
+  }
+
+  function changePhoto(update: (p: Photo) => Photo) {
+    if (image) updatePhoto(image.id, update);
+  }
+
+  function retry() {
+    setError(null);
+    changePhoto((p) => ({ ...p, status: "waiting", error: null }));
+  }
+
+  function fail(message: string) {
+    changePhoto((p) => ({
+      ...p,
+      status: "failed",
+      error: message,
+      size: null,
+    }));
+  }
+
+  function undo(redo = false) {
+    changePhoto((p) => undoEdit(p, redo, labeling));
   }
   function changeZoom(delta: number) {
     const steps = [0.25, 0.5, 0.75, 1, 1.5, 2, 3];
@@ -179,87 +206,34 @@ export default function App() {
     );
   }
 
-  function open(file: File) {
-    if (!ACCEPTED.includes(file.type))
-      return setError("PNG, JPEG, WebP 이미지만 넣을 수 있습니다.");
-    if (file.size > MAX_BYTES)
-      return setError("이미지가 너무 큽니다 (최대 15MB).");
-    if (labeling && dirty.current) {
-      guard(() => {
-        dirty.current = false;
-        open(file);
-      });
-      return;
+  function openFiles(files: FileList) {
+    if (discardDialog.current?.open) return;
+    const { valid, warning } = validateFiles(Array.from(files), config);
+    if (valid.length) {
+      const batch = valid.map((file) =>
+        newPhoto(
+          nextId.current++,
+          file,
+          annotator.current,
+          defaultColor,
+          defaultLabels,
+        ),
+      );
+      setPhotos((list) => [...list, ...batch]);
+      switchPhoto(batch[0].id);
+      setView("preview");
     }
-    setImage({ file, url: URL.createObjectURL(file) });
-    setSize(null);
-    setView("preview");
-    setOriginal(false);
-    setZoom(null);
-    setReady(false);
-    setPast([]);
-    setFuture([]);
-    setBoxes([]); // 새 이미지면 수동 추가 박스도 비운다
-    setPicked([]);
-    setMeta((m) => ({ ...m, file: file.name, screenKind: "", conditions: [] })); // 작성자는 이미지가 바뀌어도 그대로
-    dirty.current = false;
-    if (BLIND) setReady(true); // 탐지 없이 바로 라벨링 — 검사 완료 화면(ready)을 거쳐야 라벨 패널이 뜬다
-    else run(file, preset);
+    setError(warning);
   }
-
-  // 탐지 요청. 응답이 오면 서버 박스를 새 결과로 바꾸고 수동 추가 박스는 남긴다
-  async function run(file: File, p: Preset) {
-    pending.current?.abort(); // 앞 요청의 응답이 늦게 와서 새 결과를 덮어쓰는 것을 막는다
-    const ctrl = (pending.current = new AbortController());
-    setSelected(null);
-    setError(null);
-    setLatency(null);
-    setLoading(true);
-    setReady(false);
-    try {
-      const t0 = performance.now();
-      const res = await detect(file, p, ctrl.signal);
-      if (!ctrl.signal.aborted) {
-        setBoxes((bs) =>
-          replaceServerBoxes(
-            bs,
-            fromResponse(res.boxes).map((b) => ({
-              ...b,
-              masked:
-                typeInfo(b.type).group !== "aux" && !excluded.includes(b.type),
-            })),
-          ),
-        );
-        setReady(true);
-        setPast([]);
-        setFuture([]);
-        // 왕복 = 업로드 + 서버 처리 + 응답 받기. 사용자가 실제로 기다린 시간이다
-        setLatency({ ...res.latency_ms, roundtrip: performance.now() - t0 });
-      }
-    } catch (e) {
-      if (!ctrl.signal.aborted)
-        setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      if (pending.current === ctrl) setLoading(false);
-    }
-  }
-
-  // 이미지를 바꾸면 이전 object URL을 해제한다
-  useEffect(
-    () => () => {
-      if (image) URL.revokeObjectURL(image.url);
-    },
-    [image],
-  );
 
   // 붙여넣기(Ctrl+V)와 드래그 앤 드롭은 화면 어디서나 받는다
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
       if ((e.target as HTMLElement).matches?.("input, textarea")) return; // 라벨 값 입력칸에 붙여넣는 중
-      const file = e.clipboardData?.files[0];
-      if (file) {
+      const files = e.clipboardData?.files;
+      if (files?.length) {
         e.preventDefault();
-        open(file);
+        openFiles(files);
       } else {
         setNotice(
           "클립보드에 이미지가 없습니다. 스크린샷을 찍은 뒤 다시 붙여넣어 주세요.",
@@ -278,8 +252,8 @@ export default function App() {
     const onDrop = (e: DragEvent) => {
       e.preventDefault();
       setDragging(false);
-      const file = e.dataTransfer?.files[0];
-      if (file) open(file);
+      const files = e.dataTransfer?.files;
+      if (files?.length) openFiles(files);
     };
     window.addEventListener("paste", onPaste);
     window.addEventListener("dragover", onDragOver);
@@ -293,25 +267,19 @@ export default function App() {
     };
   });
 
-  // 라벨을 적다가 탭을 닫으면 물어본다
+  // 다른 사진으로 이동해도 내보내지 않은 라벨은 메모리에 남는다.
+  const unsaved = photos.some((p) => p.labelsDirty);
   useEffect(() => {
-    if (!labeling) return;
-    const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (dirty.current) e.preventDefault();
-    };
+    if (!unsaved) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [labeling]);
+  }, [unsaved]);
 
-  // 사용자가 박스를 고치는 모든 경로 — 서버 응답으로 바뀌는 것(run)과 구분해 dirty를 남긴다
   const edit = (fn: (bs: Box[]) => Box[]) => {
-    dirty.current = true;
-    if (!gestureActive.current || !gestureRecorded.current) {
-      setPast((p) => [...p, boxes].slice(-50));
-      setFuture([]);
-      gestureRecorded.current = true;
-    }
-    setBoxes(fn);
+    const record = !gestureActive.current || !gestureRecorded.current;
+    gestureRecorded.current = true;
+    changePhoto((p) => editBoxes(p, fn, record, labeling));
   };
   const select = (id: string | null) => {
     setPicked([]);
@@ -331,10 +299,13 @@ export default function App() {
   };
   // 내보내기: 켜진 박스만 단색으로 칠한 새 PNG. 탐지 중에는 막는다 — 박스가 오기 전에 저장하면 그대로 새어 나간다
   const masked = boxes.filter((b) => b.masked).length;
-  const canExport =
-    image !== null && ready && size !== null && !loading && !exporting;
+  const canExport = ready && size !== null && !exporting;
   const done = (what: string) => {
-    setNotice(`${what} (박스 ${masked}개 가림)`);
+    const which =
+      photos.length > 1 && image
+        ? `${photos.indexOf(image) + 1}번 사진 · `
+        : "";
+    setNotice(`${which}${what} (박스 ${masked}개 가림)`);
     if (toastTimer.current) clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setNotice(null), 3000);
   };
@@ -412,7 +383,8 @@ export default function App() {
   };
 
   function exportLabels() {
-    if (!image || !size) return;
+    if (!image || !size || !ready) return;
+    const { meta } = image;
     const missing = problems(boxes, meta);
     if (missing.length)
       return setError(`라벨을 내보내려면 채워 주세요: ${missing.join(" · ")}`);
@@ -423,7 +395,7 @@ export default function App() {
       new Blob([json], { type: "application/json" }),
       `${meta.file.trim().replace(/\.[^.]+$/, "")}.json`,
     );
-    dirty.current = false;
+    changePhoto((p) => ({ ...p, labelsDirty: false }));
     setNotice(`라벨 JSON을 저장했습니다 (박스 ${boxes.length}개)`);
     if (toastTimer.current) clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setNotice(null), 3000);
@@ -447,7 +419,7 @@ export default function App() {
           .forEach((d) => d.removeAttribute("open"));
         return;
       }
-      if (!image || loading) return;
+      if (!ready) return;
       if (
         (e.ctrlKey || e.metaKey) &&
         e.key.toLowerCase() === "c" &&
@@ -524,8 +496,14 @@ export default function App() {
     <MaskSettings
       color={color}
       labels={labels}
-      onColor={setColor}
-      onLabels={() => setLabels((v) => !v)}
+      onColor={(value) => {
+        setColor(value);
+        changePhoto((p) => ({ ...p, color: value }));
+      }}
+      onLabels={() => {
+        setLabels(!labels);
+        changePhoto((p) => ({ ...p, labels: !labels }));
+      }}
     />
   );
   const editing = view === "edit" || labeling;
@@ -539,8 +517,22 @@ export default function App() {
         {image && (
           <div className="file-info">
             <span>{image.file.name}</span>
-            <small>{size ? `${size[0]} × ${size[1]}` : "이미지 읽는 중"}</small>
+            <small>
+              {size
+                ? `${size[0]} × ${size[1]}`
+                : loading
+                  ? "검사 중"
+                  : "검사 실패"}
+            </small>
           </div>
+        )}
+        {image && photos.length === 1 && (
+          <button
+            className="button small"
+            onClick={() => fileInput.current?.click()}
+          >
+            + 사진 추가
+          </button>
         )}
         {image && (
           <nav className="view-tabs" aria-label="보기 모드">
@@ -562,8 +554,8 @@ export default function App() {
         <div className="header-actions">
           {image && (
             <>
-              <button className="button ghost" onClick={reset}>
-                새 이미지
+              <button className="button ghost" onClick={() => requestClose()}>
+                {photos.length > 1 ? "전체 닫기" : "새 이미지"}
               </button>
               <button className="button" disabled={!canExport} onClick={save}>
                 PNG 저장
@@ -590,11 +582,11 @@ export default function App() {
       <input
         ref={fileInput}
         type="file"
-        accept={ACCEPTED.join(",")}
+        accept={config.formats.join(",")}
+        multiple
         hidden
         onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) open(file);
+          if (e.target.files?.length) openFiles(e.target.files);
           e.target.value = "";
         }}
       />
@@ -603,14 +595,18 @@ export default function App() {
           {notice}
         </div>
       )}
+      {image && photos.length > 1 && (
+        <PhotoBar
+          photos={photos}
+          active={image}
+          onSelect={switchPhoto}
+          onAdd={() => fileInput.current?.click()}
+          onRemove={() => requestClose(true)}
+        />
+      )}
       {error && (
         <div className="error" role="alert">
           <span>{error}</span>
-          {image && !ready && (
-            <button className="button" onClick={() => run(image.file, preset)}>
-              다시 시도
-            </button>
-          )}
           <button
             className="icon-button"
             aria-label="오류 닫기"
@@ -620,35 +616,46 @@ export default function App() {
           </button>
         </div>
       )}
+      {image?.error && (
+        <div className="error" role="alert">
+          <span>{image.error}</span>
+          <button className="button" onClick={retry}>
+            다시 시도
+          </button>
+        </div>
+      )}
       <div className="workspace">
         {image ? (
           <main className="canvas-area">
-            {loading || (editing && !original) ? (
+            {loading || (ready && editing && !original) ? (
               <div className="canvas-hint">
                 {loading
-                  ? elapsed >= 5
-                    ? "평소보다 오래 걸리고 있습니다."
-                    : elapsed >= 2
-                      ? "조금만 더 기다려 주세요"
-                      : "민감정보를 검사하고 있습니다…"
+                  ? waiting
+                    ? "앞 사진의 검사가 끝나면 시작합니다."
+                    : elapsed >= 5
+                      ? "평소보다 오래 걸리고 있습니다."
+                      : elapsed >= 2
+                        ? "조금만 더 기다려 주세요"
+                        : "민감정보를 검사하고 있습니다…"
                   : "빈 곳 드래그: 박스 추가 · 박스 클릭: 선택 · 모서리: 크기 조절"}
                 {loading && (
                   <button
                     className="text-button"
-                    onClick={() => {
-                      pending.current?.abort();
-                      setLoading(false);
-                      setError(
-                        "검사를 취소했습니다. 다시 시도하거나 새 이미지를 선택해 주세요.",
-                      );
-                    }}
+                    onClick={() =>
+                      fail("검사를 취소했습니다. 다시 시도할 수 있습니다.")
+                    }
                   >
                     취소
                   </button>
                 )}
               </div>
             ) : (
-              <ViewNotice key={`${image.url}-${original}`} original={original} />
+              ready && (
+                <ViewNotice
+                  key={`${image.id}-${original}`}
+                  original={original}
+                />
+              )
             )}
             <Viewer
               editor={
@@ -670,8 +677,9 @@ export default function App() {
                   />
                 ) : null
               }
-              key={image.url}
-              url={image.url}
+              key={image.id}
+              file={image.file}
+              review={image.review}
               size={size}
               boxes={boxes}
               selected={selected}
@@ -682,15 +690,9 @@ export default function App() {
               zoom={zoom}
               color={color}
               labels={labels}
-              onLoad={setSize}
-              onError={() => {
-                pending.current?.abort();
-                setLoading(false);
-                setReady(false);
-                setError(
-                  "이미지를 읽을 수 없습니다. 다른 이미지를 선택해 주세요.",
-                );
-              }}
+              onError={() =>
+                fail("이미지를 읽을 수 없습니다. 다른 사진을 선택해 주세요.")
+              }
               onBoxClick={select}
               onSelect={select}
               onChange={reshape}
@@ -708,14 +710,14 @@ export default function App() {
                 <>
                   <button
                     aria-label="실행 취소"
-                    disabled={!past.length || loading}
+                    disabled={!image.past.length || !ready}
                     onClick={() => undo()}
                   >
                     ↶
                   </button>
                   <button
                     aria-label="다시 실행"
-                    disabled={!future.length || loading}
+                    disabled={!image.future.length || !ready}
                     onClick={() => undo(true)}
                   >
                     ↷
@@ -750,7 +752,8 @@ export default function App() {
                   onKeyUp={() => setOriginal(false)}
                   onBlur={() => setOriginal(false)}
                 >
-                  <span>원본 보기</span><kbd>B</kbd>
+                  <span>원본 보기</span>
+                  <kbd>B</kbd>
                 </button>
               )}
             </div>
@@ -765,9 +768,11 @@ export default function App() {
                 </div>
                 <h2>스크린샷을 붙여넣으세요</h2>
                 <p>
-                  API 키·토큰·비밀번호와 전화번호·이메일 같은
-                  <br className="desktop-break" /> 개인정보를 찾아 단색으로
-                  가립니다.
+                  {blind
+                    ? "자동 탐지 없이 사진마다 직접 라벨을 작성합니다."
+                    : hasPii
+                      ? "API 키·비밀번호와 이메일·전화번호 등 민감한 정보를 찾아 가립니다."
+                      : "API 키·토큰·비밀번호 등 개발 시크릿을 찾아 가립니다."}
                 </p>
                 <div className="paste-keys">
                   <kbd>Ctrl</kbd>
@@ -784,30 +789,37 @@ export default function App() {
                     파일 선택
                   </button>
                 </p>
-                <small>PNG · JPEG · WebP, 최대 15MB</small>
+                <small>
+                  여러 장 선택 가능 · PNG, JPEG, WebP · 한 장당 최대{" "}
+                  {config.limits.max_upload_bytes / 1024 / 1024}MB
+                </small>
               </section>
-              <ol className="steps">
-                <li>
-                  <b>1</b>
-                  <div>
-                    붙여넣기<small>스크린샷 한 장이면 충분</small>
-                  </div>
-                </li>
-                <li>
-                  <b>2</b>
-                  <div>
-                    자동 탐지<small>민감한 정보를 찾아서 가림</small>
-                  </div>
-                </li>
-                <li>
-                  <b>3</b>
-                  <div>
-                    확인 후 복사<small>놓친 곳은 직접 추가</small>
-                  </div>
-                </li>
-              </ol>
+              {!blind && (
+                <ol className="steps">
+                  <li>
+                    <b>1</b>
+                    <div>
+                      사진 선택<small>여러 장도 한 번에</small>
+                    </div>
+                  </li>
+                  <li>
+                    <b>2</b>
+                    <div>
+                      자동 탐지<small>민감한 정보를 찾아서 가림</small>
+                    </div>
+                  </li>
+                  <li>
+                    <b>3</b>
+                    <div>
+                      확인 후 복사<small>놓친 곳은 직접 추가</small>
+                    </div>
+                  </li>
+                </ol>
+              )}
               <p className="privacy">
-                이미지는 저장하지 않습니다. 로컬 서버 메모리에서 처리하며,
+                {blind
+                  ? "사진은 이 브라우저에서만 처리됩니다."
+                  : "사진은 로컬 서버 메모리에서만 검사하며 저장하지 않습니다."}
                 <br />
                 내보낸 PNG에서는 원본 메타데이터(EXIF)를 제거합니다.
               </p>
@@ -816,75 +828,97 @@ export default function App() {
         )}
         {!image ? (
           <aside className="side-panel" aria-label="탐지 설정">
-            <section>
-              <h2>탐지 설정</h2>
-              <p>다음 이미지부터 적용됩니다</p>
-            </section>
-            <section className="settings-section">
-              <h3>찾을 항목</h3>
-              {(["secret", "pii"] as const).map((group) => (
-                <div className="target-group" key={group}>
-                  <h4>{group === "secret" ? "시크릿" : "개인정보"}</h4>
-                  <div className="target-chips">
-                    {TARGETS.filter((t) => t.group === group).map((t) => (
-                      <button
-                        key={t.label}
-                        aria-pressed={
-                          !t.types.every((type) => excluded.includes(type))
-                        }
-                        className={group}
-                        onClick={() =>
-                          setExcluded((v) =>
-                            t.types.every((type) => v.includes(type))
-                              ? v.filter((type) => !t.types.includes(type))
-                              : [...new Set([...v, ...t.types])],
-                          )
-                        }
-                      >
-                        <CategoryIcon group={group} />
-                        {t.label}
-                        <span aria-hidden="true">
-                          {t.types.every((type) => excluded.includes(type))
-                            ? "−"
-                            : "✓"}
-                        </span>
-                      </button>
+            {!blind && (
+              <>
+                <section>
+                  <h2>탐지 설정</h2>
+                  <p>선택한 모든 사진에 적용됩니다.</p>
+                  {offline && (
+                    <p>서버 설정을 불러오지 못해 기본값을 사용합니다.</p>
+                  )}
+                  {!hasPii && (
+                    <p>현재 설정에서는 개인정보를 자동 탐지하지 않습니다.</p>
+                  )}
+                </section>
+                <section className="settings-section">
+                  <h3>찾을 항목</h3>
+                  {(["secret", "pii"] as const)
+                    .filter((g) => targets.some((t) => t.group === g))
+                    .map((group) => (
+                      <div className="target-group" key={group}>
+                        <h4>{group === "secret" ? "시크릿" : "개인정보"}</h4>
+                        <div className="target-chips">
+                          {targets
+                            .filter((t) => t.group === group)
+                            .map((t) => (
+                              <button
+                                key={t.label}
+                                aria-pressed={
+                                  !t.types.every((type) =>
+                                    excluded.includes(type),
+                                  )
+                                }
+                                className={group}
+                                onClick={() =>
+                                  setExcluded((v) =>
+                                    t.types.every((type) => v.includes(type))
+                                      ? v.filter(
+                                          (type) => !t.types.includes(type),
+                                        )
+                                      : [...new Set([...v, ...t.types])],
+                                  )
+                                }
+                              >
+                                <CategoryIcon group={group} />
+                                {t.label}
+                                <span aria-hidden="true">
+                                  {t.types.every((type) =>
+                                    excluded.includes(type),
+                                  )
+                                    ? "−"
+                                    : "✓"}
+                                </span>
+                              </button>
+                            ))}
+                        </div>
+                      </div>
                     ))}
-                  </div>
-                </div>
-              ))}
-              <small>
-                선택한 유형의 가림을 적용합니다. 그 외 탐지 후보도 검수 목록에
-                표시됩니다.
-              </small>
-            </section>
-            <section className="settings-section">
-              <h3>민감도</h3>
-              <Segmented
-                label="민감도"
-                value={preset}
-                options={[
-                  { value: "relaxed", label: "최소" },
-                  { value: "balanced", label: "균형" },
-                  { value: "strict", label: "최대" },
-                ]}
-                onChange={(v) => setPreset(v as Preset)}
-              />
-              <small>
-                최대: 애매한 후보까지 가림
-                <br />
-                최소: 확실한 것만 가림
-              </small>
-            </section>
+                  <small>
+                    선택한 유형의 가림을 적용합니다. 그 외 탐지 후보도 검수
+                    목록에 표시됩니다.
+                  </small>
+                </section>
+                <section className="settings-section">
+                  <h3>민감도</h3>
+                  <Segmented
+                    label="민감도"
+                    value={preset}
+                    options={[
+                      { value: "relaxed", label: "최소" },
+                      { value: "balanced", label: "균형" },
+                      { value: "strict", label: "최대" },
+                    ].filter((o) => config.presets.includes(o.value as Preset))}
+                    onChange={(v) => setPreset(v as Preset)}
+                  />
+                  <small>
+                    최대: 애매한 후보까지 가림
+                    <br />
+                    최소: 확실한 것만 가림
+                  </small>
+                </section>
+              </>
+            )}
             {maskSettings}
           </aside>
         ) : loading ? (
           <aside className="side-panel" aria-label="탐지 진행" aria-busy="true">
-            <h2>탐지하고 있습니다</h2>
+            <h2>{waiting ? "검사 대기 중입니다" : "탐지하고 있습니다"}</h2>
             <p role="status">
-              {elapsed >= 5
-                ? "평소보다 오래 걸리고 있습니다. 계속 기다리거나 취소할 수 있습니다."
-                : "이미지에서 민감한 정보를 찾는 중입니다."}
+              {waiting
+                ? "사진을 순서대로 검사하고 있습니다."
+                : elapsed >= 5
+                  ? "평소보다 오래 걸리고 있습니다. 계속 기다리거나 취소할 수 있습니다."
+                  : "이미지에서 민감한 정보를 찾는 중입니다."}
             </p>
             <div className="loading-lines">
               <span />
@@ -899,26 +933,27 @@ export default function App() {
               다시 시도하거나 새 이미지를 선택해 주세요. 검사 전에는 복사와
               저장을 사용할 수 없습니다.
             </p>
-            <button className="button" onClick={() => run(image.file, preset)}>
+            <button className="button" onClick={retry}>
               검사 다시 시작
             </button>
           </aside>
         ) : labeling ? (
           <BoxList
+            key={image.id}
             boxes={boxes}
             selected={selected}
             picked={picked}
             loading={loading}
             labeling={labeling}
-            latency={latency}
+            latency={image.latency}
             panel={
               <LabelPanel
-                meta={meta}
+                meta={image.meta}
                 picked={picked.length}
                 canUnlink={canUnlink}
                 onMeta={(m) => {
-                  dirty.current = true;
-                  setMeta(m);
+                  annotator.current = m.annotator;
+                  changePhoto((p) => ({ ...p, meta: m, labelsDirty: true }));
                 }}
                 onLink={link}
                 onUnlink={unlink}
@@ -937,8 +972,9 @@ export default function App() {
             boxes={boxes}
             selected={selected}
             editing={editing}
-            latency={latency}
+            latency={image.latency}
             settings={maskSettings}
+            reviewCount={image.review.length}
             onSelect={select}
             onToggle={toggle}
             onDelete={remove}
@@ -982,10 +1018,27 @@ export default function App() {
           </button>
         </footer>
       )}
-      {dragging && <div className="drop-overlay">놓으면 바로 검사합니다</div>}
-      <dialog ref={discardDialog} aria-labelledby="discard-title" aria-describedby="discard-description">
-        <h2 id="discard-title">다른 사진을 선택하시겠습니까?</h2>
-        <p id="discard-description">현재 작업 중인 사진에서 벗어나면 편집한 내용이 사라집니다. 필요한 결과는 먼저 저장해 주세요.</p>
+      {dragging && <div className="drop-overlay">여기에 사진을 놓으세요</div>}
+      <dialog
+        ref={discardDialog}
+        aria-labelledby="discard-title"
+        aria-describedby="discard-description"
+      >
+        <h2 id="discard-title">
+          {closeOne
+            ? "현재 사진을 닫을까요?"
+            : photos.length > 1
+              ? "모든 사진을 닫을까요?"
+              : "다른 사진을 선택하시겠습니까?"}
+        </h2>
+        <p id="discard-description">
+          {closeOne
+            ? "현재 사진"
+            : photos.length > 1
+              ? `사진 ${photos.length}장 전체`
+              : "작업 중인 사진"}
+          의 편집 내용이 사라집니다. 필요한 결과는 먼저 저장해 주세요.
+        </p>
         <div className="dialog-actions">
           <button
             className="button"
@@ -994,15 +1047,12 @@ export default function App() {
           >
             취소
           </button>
-          <button
-            className="button danger"
-            onClick={() => {
-              discardDialog.current?.close();
-              dirty.current = false;
-              discardAction.current?.();
-            }}
-          >
-            새 이미지로 이동
+          <button className="button danger" onClick={closePhotos}>
+            {closeOne
+              ? "현재 사진 닫기"
+              : photos.length > 1
+                ? "전체 닫기"
+                : "새 이미지로 이동"}
           </button>
         </div>
       </dialog>
@@ -1012,7 +1062,15 @@ export default function App() {
 
 // 스크린샷 속 한 줄을 단색 막대로 가린 모양
 function Logo({ size = 28 }: { size?: number }) {
-  return <img className="brand-mark" src="/pixelclean-logo.png" width={size} height={size} alt="" />;
+  return (
+    <img
+      className="brand-mark"
+      src="/pixelclean-logo.png"
+      width={size}
+      height={size}
+      alt=""
+    />
+  );
 }
 
 function ViewNotice({ original }: { original: boolean }) {

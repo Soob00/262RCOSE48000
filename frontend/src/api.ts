@@ -3,13 +3,36 @@ export type Source = 'rule' | 'model' | 'both'
 export type Preset = 'strict' | 'balanced' | 'relaxed'
 export type Reason = 'needs_review' | 'share_link'
 
-// 민감도 프리셋(FRONTEND_REQUEST 3-2절). 임계값은 백엔드 presets.yaml에만 있고 프론트는 이름만 보낸다.
-// GET /meta가 생기면 목록과 기본값을 거기서 받는다
-export const PRESETS: { id: Preset; label: string; hint: string }[] = [
-  { id: 'strict', label: '엄격', hint: '의심스러우면 다 가린다' },
-  { id: 'balanced', label: '균형 (기본)', hint: '보통' },
-  { id: 'relaxed', label: '완화', hint: '확실한 것만 가린다' },
-]
+export interface ServerMeta {
+  types: string[]
+  scope: 'mvp' | 'all'
+  formats: string[]
+  limits: { max_upload_bytes: number; max_pixels: number }
+  presets: Preset[]
+  default_preset: Preset
+  taxonomy: { id: string; label_ko: string; color: string; group: 'secret' | 'pii' | 'aux' }[]
+}
+
+export const DEFAULT_META: ServerMeta = {
+  scope: 'mvp',
+  types: ['api_key', 'token', 'password', 'connection_string', 'private_key', 'placeholder', 'hash_or_id'],
+  formats: ['image/png', 'image/jpeg', 'image/webp'],
+  limits: { max_upload_bytes: 15 * 1024 * 1024, max_pixels: 40_000_000 },
+  presets: ['relaxed', 'balanced', 'strict'],
+  default_preset: 'balanced',
+  taxonomy: [],
+}
+
+export async function serverMeta(): Promise<ServerMeta> {
+  const res = await fetch('/api/meta', { signal: AbortSignal.timeout(3000) })
+  if (!res.ok) throw new Error('설정 조회 실패')
+  const meta: ServerMeta = await res.json()
+  if (!meta.limits?.max_upload_bytes || !meta.limits.max_pixels || !meta.presets?.includes(meta.default_preset) ||
+      !meta.formats?.length || !Array.isArray(meta.types) || !Array.isArray(meta.taxonomy)) {
+    throw new Error('지원하지 않는 서버 설정')
+  }
+  return meta
+}
 
 export interface DetectBox {
   id: string
@@ -34,6 +57,7 @@ export interface DetectResponse {
   boxes: DetectBox[]
   latency_ms: LatencyMs
   image_size: [number, number]
+  review?: { box: DetectBox['box']; reason: 'low_ocr_confidence' }[]
 }
 
 export async function detect(image: Blob, preset: Preset, signal?: AbortSignal): Promise<DetectResponse> {

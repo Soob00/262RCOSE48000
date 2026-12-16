@@ -1,24 +1,25 @@
-# frontend/ — 프론트 담당 자리
+# 픽셀클린 검수 화면
 
-여기에 프론트 프로젝트를 만든다(프레임워크 자유). 명세는 [docs/FRONTEND_REQUEST.md](../docs/FRONTEND_REQUEST.md).
+파일 선택, 드래그 앤 드롭, 붙여넣기로 여러 장을 추가할 수 있습니다. PNG, JPEG, WebP를 지원하며 기본 상한은 사진 한 장당 15MB, 4천만 픽셀입니다.
 
-- 백엔드는 `http://localhost:8000` (실행법은 루트 README). 개발 서버 프록시: `/api` → `http://localhost:8000`.
-- `node_modules/`, `dist/`는 `frontend/.gitignore`가 제외한다.
-- 시연 이미지: `../demo/*.png` (가짜 값).
+## 사진 검수
 
-## 실행 (React + TypeScript + Vite)
+1. 사진을 선택하면 순서대로 검사합니다. **사진 추가**로 작업 중인 목록에 더 넣을 수 있습니다. 상단 목록에서 사진을 바꿔도 실행 중인 검사는 계속됩니다.
+2. **편집**에서 빈 곳을 드래그해 박스를 만듭니다. 박스는 드래그나 방향키로 옮기고 모서리 또는 너비·높이 입력으로 크기를 조절합니다. 주황색 점선은 글자가 작거나 흐려 직접 확인할 곳이며 자동으로 가리지 않습니다.
+3. **미리보기**에서 결과를 확인하세요. PNG 저장과 클립보드 복사는 현재 사진 한 장에 적용됩니다. 검사 대기·진행·실패 중이거나 서버와 브라우저가 읽은 크기가 다른 사진은 내보낼 수 없습니다.
+4. 편집 기록, 가림 방식, 평가셋 라벨은 사진마다 관리합니다. 사진을 닫거나 새로고침하면 작업 내용이 사라집니다. 브라우저에는 사용자 설정만 저장합니다.
 
+기본 서버 설정은 개발 시크릿만 검사합니다. 이메일·전화번호까지 검사하려면 서버 시작 전에 환경 변수 `PIXELCLEAN_SCOPE`를 `all`로 설정합니다. [API 계약 1.4](../docs/contracts.md)에 따라 시작 시 `/api/meta`를 조회하고, 사진은 `/api/detect`에 한 장씩 보냅니다. [평가셋 라벨링](../docs/REDTEAM_GUIDE.md) 전용 주소 `/?blind`에서는 서버에 사진을 보내지 않습니다.
+
+## 개발과 확인
+
+[서버 실행 안내](../README.md)를 참고해 서버를 먼저 시작합니다. 프론트엔드는 CI와 같은 Node.js 24를 권장합니다. 다음 명령은 `frontend/`에서 실행합니다.
+
+```sh
+npm ci
+npm test
+npm run build
+npm run dev
 ```
-npm install
-npm run dev      # http://localhost:5173 — 백엔드를 먼저 띄워 둘 것 (/?blind = 탐지 없이 라벨링만, docs/REDTEAM_GUIDE.md)
-npm test         # 박스 묶음 로직 (node 내장 테스트, 22.6+)
-npm run build    # 타입 검사 + dist/ 빌드
-```
 
-| 파일 | 역할 |
-| --- | --- |
-| `src/api.ts` | `/detect` 호출과 응답 타입 (계약: `docs/contracts.md` 2절) |
-| `src/boxes.ts` | 응답 → 화면 박스 상태, 정렬, `span_id` 묶음 켜고 끄기 |
-| `src/taxonomy.ts` | 타입별 한글 라벨·색 (`taxonomy.yaml` 사본, `/meta`가 생기면 교체) |
-| `src/App.tsx` | 입력(붙여넣기·드롭·파일 선택)과 전체 상태 |
-| `src/Viewer.tsx` / `src/BoxList.tsx` | 이미지 위 박스 / 오른쪽 박스 목록 |
+개발 주소는 `http://localhost:5173`입니다. Vite가 API 요청을 로컬 서버의 8000번 포트로 전달합니다. 빌드 후에는 백엔드만 실행해도 `http://127.0.0.1:8000`에서 화면을 열 수 있습니다. 시연에는 `../demo/`의 합성 이미지를 사용하세요.

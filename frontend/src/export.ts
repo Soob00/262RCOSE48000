@@ -15,46 +15,53 @@ export function pixelRect([x, y, w, h]: Rect): Rect {
   return [x0, y0, Math.ceil(x + w) - x0, Math.ceil(y + h) - y0];
 }
 
-// 원본을 새 캔버스에 다시 그리고 켜진 박스를 단색으로 칠해 PNG로 새로 인코딩한다.
-// 원본 파일 바이트를 쓰지 않으므로 메타데이터·잘린 영역(aCropalypse)이 따라 나가지 않는다.
-// ponytail: EXIF 회전이 있는 JPEG는 브라우저가 돌려서 그리지만 백엔드 박스는 회전 전 좌표다 — 스크린샷엔 거의 없다. 휴대폰 사진을 받게 되면 맞출 것
+// 개인 키의 영역 박스가 줄 박스와 겹치므로 모든 가림을 마친 뒤 스팬마다 한 번만 라벨을 그린다.
 export function drawMasks(
   ctx: CanvasRenderingContext2D,
   boxes: Box[],
   color: string,
   labels: boolean,
 ) {
-  const seen = new Set<string>();
+  const targets = new Map<string, { type: string; rect: Rect }>();
+  ctx.fillStyle = color;
   for (const b of boxes) {
     if (!b.masked) continue;
-    const [x, y, w, h] = pixelRect([
+    const rect = pixelRect([
       b.box[0] - 3,
       b.box[1] - 3,
       b.box[2] + 6,
       b.box[3] + 6,
     ]);
-    ctx.fillStyle = color;
-    ctx.fillRect(x, y, w, h);
-    if (labels && !seen.has(b.spanId) && h >= 14) {
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(x, y, w, h);
-      ctx.clip();
-      ctx.fillStyle = color === "#000000" ? "#ffffff" : "#000000";
-      ctx.font = `600 ${Math.min(13, Math.round(h * 0.5))}px "Malgun Gothic", sans-serif`;
-      ctx.textBaseline = "middle";
-      ctx.fillText(
-        `[${typeInfo(b.type).label}]`,
-        x + 8,
-        y + h / 2,
-        Math.max(1, w - 16),
-      );
-      ctx.restore();
-    }
-    seen.add(b.spanId);
+    ctx.fillRect(...rect);
+    if (!labels || rect[3] < 14) continue;
+    const previous = targets.get(b.spanId);
+    if (!previous || rect[2] > previous.rect[2])
+      targets.set(b.spanId, { type: b.type, rect });
+  }
+  for (const {
+    type,
+    rect: [x, y, w, h],
+  } of targets.values()) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, y, w, h);
+    ctx.clip();
+    ctx.fillStyle = color === "#000000" ? "#ffffff" : "#000000";
+    ctx.font = `600 ${Math.min(13, Math.round(h * 0.5))}px "Malgun Gothic", sans-serif`;
+    ctx.textBaseline = "middle";
+    const inset = Math.min(8, w / 8);
+    ctx.fillText(
+      `[${typeInfo(type).label}]`,
+      x + inset,
+      y + h / 2,
+      w - inset * 2,
+    );
+    ctx.restore();
   }
 }
 
+// 계약 1.4의 박스와 createImageBitmap은 모두 EXIF 방향을 적용한 픽셀 기준이다.
+// 새 캔버스에 그려 PNG로 인코딩하므로 원본 메타데이터·잘린 영역이 따라 나가지 않는다.
 export async function renderMasked(
   file: Blob,
   boxes: Box[],

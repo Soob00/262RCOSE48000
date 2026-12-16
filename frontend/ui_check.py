@@ -27,21 +27,31 @@ boxes = [
 ]
 response = {'boxes': boxes, 'image_size': [900, 520], 'latency_ms': {'ocr': 120, 'detect': 30, 'total': 150}, 'model_version': 'fixture'}
 
+meta = {
+    'types': ['api_key', 'token', 'private_key', 'password', 'connection_string'],
+    'scope': 'mvp', 'formats': ['image/png', 'image/jpeg', 'image/webp'],
+    'limits': {'max_upload_bytes': 15 * 1024 * 1024, 'max_pixels': 40_000_000},
+    'presets': ['strict', 'balanced', 'relaxed'], 'default_preset': 'balanced', 'taxonomy': [],
+}
+
 with sync_playwright() as p:
     browser = p.chromium.launch(channel='msedge', headless=True)
     page = browser.new_page(viewport={'width': 1440, 'height': 1000}, device_scale_factor=1)
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
+    page.route('**/api/meta', lambda route: route.fulfill(json=meta))
     page.route('**/api/detect', lambda route: route.fulfill(json=response))
     page.goto('http://localhost:5173', wait_until='networkidle')
     expect(page.get_by_role('heading', name='스크린샷을 붙여넣으세요')).to_be_visible()
     assert page.get_by_role('button', name='PNG 저장', exact=True).count() == 0
+    expect(page.get_by_role('button', name='이메일')).to_have_count(0)
+    expect(page.locator('input[type=file]')).to_have_attribute('multiple', '')
     page.screenshot(path=str(OUT / 'idle.png'), full_page=True)
     page.context.grant_permissions(['clipboard-read', 'clipboard-write'])
     page.locator('input[type=file]').set_input_files(payload)
     save = page.get_by_role('button', name='PNG 저장', exact=True)
     expect(save).to_be_enabled()
-    expect(page.get_by_role('heading', name='2개 항목을 가렸습니다')).to_be_visible()
+    expect(page.get_by_role('heading', name='1개 항목을 가렸습니다')).to_be_visible()
     expect(page.locator('.detection-row')).to_have_count(2)
     page.get_by_role('button', name='새 이미지', exact=True).click()
     confirm = page.get_by_role('dialog', name='다른 사진을 선택하시겠습니까?')
@@ -74,6 +84,7 @@ with sync_playwright() as p:
     assert abs(text_rect['y'] + text_rect['height']/2 - key_rect['y'] - key_rect['height']/2) < 1
     page.screenshot(path=str(OUT / 'preview.png'), full_page=True)
     # Preview and export share exact pixels, including padded masks and labels.
+    expect(page.locator('canvas')).to_be_visible()
     preview = page.locator('canvas').evaluate('(c) => c.toDataURL("image/png").split(",")[1]')
     with page.expect_download() as downloaded:
         save.click()
@@ -92,6 +103,10 @@ with sync_playwright() as p:
     page.locator('.row-select').first.click()
     expect(page.get_by_role('dialog', name='박스 편집')).to_be_visible()
     expect(page.locator('.box.selected')).to_have_count(2)
+    editor = page.get_by_role('dialog', name='박스 편집')
+    expect(editor.get_by_role('spinbutton')).to_have_count(2)
+    for name in ['너비', '높이']:
+        expect(editor.get_by_role('spinbutton', name=name, exact=True)).to_be_visible()
     select = page.get_by_role('dialog', name='박스 편집').get_by_role('combobox', name='종류', exact=True)
     select.focus()
     page.keyboard.press('Alt+ArrowDown')
@@ -102,9 +117,9 @@ with sync_playwright() as p:
     expect(select).to_have_value('api_key')
     page.screenshot(path=str(OUT / 'edit.png'), full_page=True)
     page.get_by_role('dialog', name='박스 편집').get_by_role('switch').click()
-    expect(page.locator('.box.off')).to_have_count(2)
+    expect(page.locator('.box.off')).to_have_count(3)
     page.get_by_role('button', name='실행 취소', exact=True).click()
-    expect(page.locator('.box.off')).to_have_count(0)
+    expect(page.locator('.box.off')).to_have_count(1)
     page.get_by_role('button', name='박스 추가').click()
     expect(page.locator('.box')).to_have_count(4)
     page.get_by_role('button', name='실행 취소', exact=True).click()
@@ -172,7 +187,36 @@ with sync_playwright() as p:
       window.dispatchEvent(new DragEvent('drop', {dataTransfer: dt}));
     }''', encoded)
     expect(save).to_be_enabled()
+    # Adding another batch keeps the previous work. Duplicate names still have separate state.
+    page.locator('input[type=file]').set_input_files([payload, payload])
+    photos = page.locator('.photo-list button')
+    expect(photos).to_have_count(3)
+    expect(page.locator('.photo-list .ready')).to_have_count(3)
+    expect(photos.nth(1)).to_have_attribute('aria-current', 'true')
+    page.get_by_role('link', name='편집', exact=True).click()
+    expect(page.locator('.box')).to_have_count(3)
+    page.get_by_role('button', name='박스 추가').click()
+    expect(page.locator('.box')).to_have_count(4)
+    expect(page.locator('.mobile-editor .rect-fields input')).to_have_count(2)
+    photos.nth(2).click()
+    expect(page.locator('.box')).to_have_count(3)
+    expect(page.get_by_role('button', name='실행 취소')).to_be_disabled()
+    photos.nth(1).click()
+    expect(page.locator('.box')).to_have_count(4)
+    page.get_by_role('button', name='실행 취소').click()
+    expect(page.locator('.box')).to_have_count(3)
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    page.get_by_role('button', name='현재 사진 닫기').click()
+    page.get_by_role('dialog').get_by_role('button', name='현재 사진 닫기').click()
+    expect(photos).to_have_count(2)
+    expect(photos.nth(1)).to_have_attribute('aria-current', 'true')
+    page.route('**/api/detect', lambda route: route.fulfill(json={**response, 'image_size': [520, 900]}))
+    page.locator('input[type=file]').set_input_files(payload)
+    expect(page.get_by_role('alert')).to_contain_text('이미지 크기가 다릅니다')
+    expect(save).to_be_disabled()
+    photos.first.click()
+    expect(save).to_be_enabled()
     assert not errors, errors
     browser.close()
-    (OUT / 'checks.json').write_text(json.dumps({'passed': ['idle', 'grouped spans', 'preview/export pixel equality', 'padding', 'PNG metadata', 'hold original', 'edit selection', 'toggle and undo', 'add undo redo', 'zoom', 'mobile overflow', 'light theme', 'failure blocks export', 'retry empty result', 'file validation', 'clipboard PNG', 'draw undo', 'paste', 'drop', 'loading cancellation ignores late response'], 'browser_errors': errors}, ensure_ascii=False, indent=2), encoding='utf-8')
+    (OUT / 'checks.json').write_text(json.dumps({'passed': ['idle', 'grouped spans', 'preview/export pixel equality', 'padding', 'PNG metadata', 'hold original', 'edit selection', 'toggle and undo', 'add undo redo', 'zoom', 'mobile overflow', 'light theme', 'failure blocks export', 'retry empty result', 'file validation', 'clipboard PNG', 'draw undo', 'paste', 'drop', 'loading cancellation ignores late response', 'independent image edits', 'no X/Y inputs', 'image size mismatch blocks export'], 'browser_errors': errors}, ensure_ascii=False, indent=2), encoding='utf-8')
     print('Browser checks passed; evidence: artifacts/ui/checks.json')

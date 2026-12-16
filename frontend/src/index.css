@@ -348,6 +348,72 @@ kbd {
 .file-info small {
   font-family: var(--sans);
 }
+.photo-bar,
+.photo-list,
+.photo-list button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.photo-bar {
+  background: var(--bg-100);
+  padding: 6px 24px;
+  border-bottom: 1px solid var(--line-100);
+}
+.photo-count {
+  color: var(--ink-200);
+  white-space: nowrap;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.photo-list {
+  flex: 1;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  padding: 4px;
+}
+.photo-list button {
+  flex: none;
+  max-width: min(240px, 100%);
+  min-height: 34px;
+  padding: 4px 10px;
+  background: var(--bg-200);
+  border: 1px solid var(--line-100);
+  border-radius: 7px;
+  font-size: 13px;
+}
+.photo-list button:hover {
+  background: var(--bg-300);
+}
+.photo-list button[aria-current] {
+  background: var(--accent-soft);
+  border-color: var(--accent-text);
+}
+.photo-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.photo-list small {
+  flex: none;
+  color: var(--ink-200);
+}
+.photo-list .ready {
+  color: var(--success);
+}
+.photo-list .failed {
+  color: var(--danger);
+}
+.photo-list .scanning {
+  color: var(--accent-text);
+}
+.photo-list .review-needed {
+  color: var(--cat-secret);
+}
+.photo-bar > button {
+  flex: none;
+}
 .header-actions {
   display: flex;
   align-items: center;
@@ -653,6 +719,11 @@ kbd {
   display: flex;
   flex-direction: column;
 }
+@media (min-width: 1001px) {
+  .photo-bar ~ .workspace .canvas-area {
+    height: calc(100vh - 145px);
+  }
+}
 .canvas-hint {
   position: absolute;
   top: 20px;
@@ -717,6 +788,27 @@ kbd {
   border-radius: 4px;
   background: color-mix(in srgb, var(--color) 14%, transparent);
   cursor: move;
+}
+.ocr-review {
+  position: absolute;
+  border: 2px dashed #ffb32c;
+  outline: 1px solid #38280d;
+  border-radius: 4px;
+  pointer-events: none;
+}
+.review-alert {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 8px;
+  color: var(--cat-secret);
+  background: var(--cat-secret-soft);
+  font-size: 13px;
+}
+.review-alert p {
+  color: var(--ink-100);
+}
+.review-alert button {
+  padding: 4px 0 0;
 }
 .box.off {
   opacity: 0.45;
@@ -963,7 +1055,7 @@ kbd {
 }
 .rect-fields {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
 }
 .rect-fields label {
@@ -1193,6 +1285,23 @@ dialog p {
   }
 }
 @media (max-width: 600px) {
+  .photo-bar {
+    padding: 4px 10px;
+    gap: 4px;
+  }
+  .photo-list button {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+    padding: 4px 8px;
+    max-width: min(150px, 100%);
+  }
+  .photo-name {
+    max-width: 100%;
+  }
+  .photo-bar .button {
+    padding: 0 8px;
+  }
   .bar {
     padding: 10px 12px;
     gap: 10px;

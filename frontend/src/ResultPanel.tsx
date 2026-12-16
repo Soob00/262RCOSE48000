@@ -18,6 +18,7 @@ export default function ResultPanel({
   editing,
   latency,
   settings,
+  reviewCount,
   onSelect,
   onToggle,
   onDelete,
@@ -32,6 +33,7 @@ export default function ResultPanel({
   editing: boolean;
   latency: (LatencyMs & { roundtrip: number }) | null;
   settings: ReactNode;
+  reviewCount: number;
   onSelect: (id: string) => void;
   onToggle: (id: string) => void;
   onDelete: (id: string) => void;
@@ -59,6 +61,19 @@ export default function ResultPanel({
           <span className="scan-mark">⌗</span> {count}개 항목을 가렸습니다
         </h2>
         <p>자동 탐지는 놓칠 수 있으니 복사 전에 한 번 확인해 주세요.</p>
+        {reviewCount > 0 && (
+          <div className="review-alert">
+            <strong>작거나 흐린 글자 {reviewCount}곳</strong>
+            <p>
+              자동 탐지가 놓쳤을 수 있습니다. 점선 영역을 직접 확인해 주세요.
+            </p>
+            {!editing && (
+              <button className="text-button" onClick={onEdit}>
+                편집에서 확인하기 →
+              </button>
+            )}
+          </div>
+        )}
         {latency && (
           <details className="timing">
             <summary>처리 {(latency.roundtrip / 1000).toFixed(2)}초</summary>
@@ -233,23 +248,23 @@ export function BoxEditor({
         />
       </div>
       <div className="rect-fields">
-        {["X", "Y", "너비", "높이"].map((label, i) => (
+        {(["너비", "높이"] as const).map((label, i) => (
           <label key={label}>
             {label}
             <input
               type="number"
-              min={i < 2 ? 0 : 6}
-              value={Math.round(active.box[i])}
+              min={1}
+              value={Math.round(active.box[i + 2])}
               onChange={(e) => {
                 const rect = [...active.box] as Rect;
-                rect[i] = Number(e.target.value);
+                rect[i + 2] = e.target.valueAsNumber;
                 onRect(active.id, rect);
               }}
             />
           </label>
         ))}
       </div>
-      <small>좌표와 크기를 입력하거나 이미지에서 드래그하세요.</small>
+      <small>박스를 드래그하거나 방향키로 옮기세요.</small>
     </section>
   );
 }
