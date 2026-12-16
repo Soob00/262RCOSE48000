@@ -769,7 +769,8 @@ kbd {
   filter: brightness(1.2);
 }
 .canvas-area {
-  min-height: 680px;
+  /* 낮은 노트북 화면에서도 상단 바를 뺀 높이 안에 하단 도구가 들어가게 한다. */
+  min-height: 360px;
   height: calc(100vh - 90px);
   display: flex;
   flex-direction: column;

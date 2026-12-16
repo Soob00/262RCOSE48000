@@ -204,6 +204,15 @@ with sync_playwright() as p:
     expect(page.locator('.photo-list canvas.photo-thumb')).to_have_count(3)
     expect(page.locator('.photo-list .review-needed')).to_have_count(3)
     expect(page.locator('.photo-list .saved')).to_have_count(0)
+    # Check the initial position, before a click can scroll the toolbar into view.
+    page.set_viewport_size({'width': 1280, 'height': 720})
+    for mode in ['미리보기', '편집']:
+        page.get_by_role('link', name=mode, exact=True).click()
+        page.evaluate('window.scrollTo(0, 0)')
+        expect(page.get_by_role('toolbar', name='보기 조절')).to_be_in_viewport(ratio=1)
+        expect(help_button).to_be_in_viewport(ratio=1)
+    page.get_by_role('link', name='미리보기', exact=True).click()
+    page.set_viewport_size({'width': 390, 'height': 844})
     with page.expect_download():
         save.click()
     expect(photos.nth(1)).to_contain_text('저장 완료')
